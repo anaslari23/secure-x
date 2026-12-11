@@ -118,8 +118,10 @@ All actions in this repo's own workflows are pinned to full commit SHAs, workflo
 
 ```bash
 gh run download -R anaslari23/secure-x -n repomark-sealed-source   # fetches sealed.zip from the latest run
-gh attestation verify sealed.zip -R anaslari23/secure-x
+gh attestation verify sealed.zip -R anaslari23/secure-x --signer-repo anaslari23/RepoMark
 ```
+
+The `--signer-repo` flag is needed because the seal is signed by the reusable workflow that lives in `anaslari23/RepoMark`. The command prints nothing and exits 0 when verification succeeds.
 
 (The seal workflow itself is reused from `anaslari23/RepoMark` at a pinned commit; its own internal steps use version tags rather than commit SHAs.)
 
