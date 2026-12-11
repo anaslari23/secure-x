@@ -1,0 +1,20 @@
+name: RepoMark
+
+# Seals every push to main: a clean export of the source is signed with an ephemeral key and bound to
+# this repo + workflow by a Sigstore attestation (the provenance "watermark" of this codebase).
+# The reusable workflow lives in anaslari23/RepoMark and is pinned to a commit, not a moving branch.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  seal:
+    permissions:
+      contents: read
+      id-token: write      # keyless Sigstore signing
+      attestations: write  # store the attestation
+    uses: anaslari23/RepoMark/.github/workflows/seal.yml@402b870ca601e6901fe8aa5287fcfb4040634e0c # main

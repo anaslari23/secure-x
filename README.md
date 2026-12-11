@@ -13,6 +13,7 @@
 
 <p align="center">
   <a href="https://github.com/anaslari23/secure-x/actions/workflows/ci.yml"><img src="https://github.com/anaslari23/secure-x/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/anaslari23/secure-x/actions/workflows/repomark.yml"><img src="https://github.com/anaslari23/secure-x/actions/workflows/repomark.yml/badge.svg" alt="Sealed with RepoMark"></a>
 </p>
 
 ---
@@ -111,7 +112,16 @@ shasum -a 256 -c SHA256SUMS.txt
 gh attestation verify securex-macos.zip --repo anaslari23/secure-x
 ```
 
-All workflow actions are pinned to full commit SHAs, workflows run with read-only permissions except the release job, and checkout does not persist credentials.
+All actions in this repo's own workflows are pinned to full commit SHAs, workflows run with read-only permissions except the jobs that sign or release, and checkout does not persist credentials.
+
+**Every push to `main` is sealed with [RepoMark](https://github.com/anaslari23/RepoMark).** The `RepoMark` workflow exports a clean copy of the source, seals it with an ephemeral key, and attaches a Sigstore attestation that binds the sealed archive to this repository and workflow. That is the provenance mark of this code: anyone can check that a copy of the source really came from this repo's CI.
+
+```bash
+gh run download -R anaslari23/secure-x -n repomark-sealed-source   # fetches sealed.zip from the latest run
+gh attestation verify sealed.zip -R anaslari23/secure-x
+```
+
+(The seal workflow itself is reused from `anaslari23/RepoMark` at a pinned commit; its own internal steps use version tags rather than commit SHAs.)
 
 **It tells you what it changes.** `install` modifies exactly these things, and `uninstall` reverses them:
 
