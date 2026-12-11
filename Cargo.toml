@@ -1,0 +1,8 @@
+[workspace]
+members = ["crates/core", "crates/shim", "crates/app"]
+resolver = "2"
+
+[profile.release]
+lto = true
+strip = true
+opt-level = "z"

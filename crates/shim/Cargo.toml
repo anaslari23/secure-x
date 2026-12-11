@@ -1,0 +1,11 @@
+[package]
+name = "securex-shim"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "git"
+path = "src/main.rs"
+
+[dependencies]
+securex-core = { path = "../core" }

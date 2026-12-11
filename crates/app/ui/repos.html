@@ -1,0 +1,81 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+:root{color-scheme:dark;--bg:#0b1120;--panel:#111827;--line:#1f2937;--txt:#e5e7eb;--mut:#94a3b8;--ok:#34d399;--med:#fbbf24;--bad:#f87171}
+*{box-sizing:border-box}
+body{margin:0;font:13px -apple-system,system-ui,sans-serif;background:var(--bg);color:var(--txt);display:flex;flex-direction:column;height:100vh}
+header{display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
+header b{font-size:14px}
+input{flex:1;background:var(--panel);border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:6px 10px;outline:none}
+button{background:var(--panel);border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:6px 12px;cursor:pointer}
+button:hover{border-color:var(--ok)}
+#busy{color:var(--mut)}
+.scanbar{display:flex;gap:10px;padding:8px 14px;border-bottom:1px solid var(--line)}
+main{flex:1;display:flex;min-height:0}
+#list{width:300px;border-right:1px solid var(--line);overflow:auto}
+.row{padding:9px 14px;border-bottom:1px solid var(--line);cursor:pointer;display:flex;gap:9px;align-items:center}
+.row:hover,.row.sel{background:var(--panel)}
+.dot{width:9px;height:9px;border-radius:50%;flex:none}
+.row .n{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .v{color:var(--mut);font-size:11px}
+#detail{flex:1;overflow:auto;padding:18px 22px}
+h2{margin:0 0 2px;font-size:17px}
+.sub{color:var(--mut);font-family:ui-monospace,monospace;font-size:11px;margin-bottom:14px;word-break:break-all}
+.grp{margin:16px 0 4px;font-weight:500}
+.exp{color:var(--mut);font-size:12px;margin-bottom:6px}
+.item{display:flex;gap:10px;padding:6px 0;border-top:1px solid var(--line)}
+.chip{font-size:10px;padding:1px 6px;border-radius:4px;height:16px;flex:none;margin-top:1px}
+.HIGH,.CRIT{background:#7f1d1d;color:#fecaca}.MED{background:#78350f;color:#fde68a}.LOW{background:#1f2937;color:var(--mut)}
+.item code{color:var(--mut);font-size:11px;word-break:break-all}
+.empty{color:var(--mut);padding:30px;line-height:1.6}
+</style>
+<header><b>securex</b><input id="q" placeholder="Filter repos"><span id="busy" hidden>Scanning…</span><span id="hid" style="color:var(--mut)"></span><button id="refresh">Rescan</button></header>
+<div class="scanbar"><input id="url" placeholder="Scan a repo before you clone it: https://github.com/owner/repo"><button id="scan">Scan</button></div>
+<main><div id="list"></div><div id="detail"></div></main>
+<script>
+const EXP={"Runs automatically":"Code that can execute when you open the folder in an editor or install its dependencies.","AI agent access":"Config or text that steers AI coding agents: hooks, MCP servers, instructions.","Network and credentials":"Downloads, webhooks, or reads of key and credential files.","Clone-time tricks":"Paths, symlinks or submodules that abuse how git checks files out.","Other":""};
+const $=s=>document.querySelector(s);
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e};
+let D=window.__INIT__||{repos:[],roots:[]},sel=null,adhoc=null;
+const cnt=r=>r.groups.reduce((n,g)=>n+g.items.length,0);
+const sum=r=>{if(r.error)return 'not scanned';const hi=r.groups.reduce((n,g)=>n+g.items.filter(i=>i.sev==='High'||i.sev==='Crit').length,0),n=cnt(r);return !n?'nothing risky':hi?hi+' high-risk, '+(n-hi)+' other':n+' to review'};
+const tail=p=>p.split('/').slice(-2).join('/');
+const colour=r=>r.error?'var(--mut)':r.top==='Crit'||r.top==='High'?'var(--bad)':r.top==='Med'?'var(--med)':'var(--ok)';
+window.setData=d=>{D=d;$('#busy').hidden=true;render()};
+window.showScan=r=>{adhoc=r;$('#scan').disabled=false;sel=null;render()};
+const doScan=()=>{const u=$('#url').value.trim();if(!u)return;adhoc={github:u,path:u,groups:[],pending:true};$('#scan').disabled=true;render();window.ipc.postMessage('scan:'+u)};
+$('#scan').onclick=doScan;$('#url').onkeydown=e=>{if(e.key==='Enter')doScan()};
+$('#refresh').onclick=()=>{$('#busy').hidden=false;window.ipc.postMessage('refresh')};
+$('#q').oninput=render;
+function render(){
+  $('#hid').textContent=D.hidden?D.hidden+' of yours hidden':'';
+  const q=$('#q').value.toLowerCase(),list=$('#list');list.replaceChildren();
+  const rs=D.repos.filter(r=>r.github.toLowerCase().includes(q));
+  if(!adhoc&&(!sel||!D.repos.some(r=>r.path===sel)))sel=rs.length?rs[0].path:null;
+  for(const r of rs){
+    const row=el('div','row'+(r.path===sel?' sel':''));
+    const d=el('span','dot');d.style.background=colour(r);
+    const t=el('div');t.append(el('div','n',r.github),el('div','v',sum(r)+' · '+tail(r.path)));
+    row.append(d,t);row.onclick=()=>{sel=r.path;adhoc=null;render()};list.append(row);
+  }
+  const det=$('#detail');det.replaceChildren();
+  const r=adhoc||D.repos.find(x=>x.path===sel);
+  if(!r){
+    const e=el('div','empty');
+    e.append(el('div','',D.repos.length?'No match.':'No GitHub repos found yet.'),el('div','','Watching: '+(D.roots||[]).join(', ')),el('div','','Add folders (one per line) in ~/.secure-x/roots.txt, then Rescan.'));
+    det.append(e);return;
+  }
+  det.append(el('h2','',r.github),el('div','sub',r.pending?'scanning…':(adhoc?'one-off scan  ·  ':r.path+'  ·  ')+sum(r)));
+  if(!adhoc){const b=el('button','','Reveal in Finder');b.onclick=()=>window.ipc.postMessage('reveal:'+r.path);det.append(b)}
+  if(r.error)det.append(el('div','exp',r.error));
+  if(!r.pending&&!r.error&&!r.groups.length)det.append(el('div','grp','Nothing risky found in the committed files.'));
+  for(const g of r.groups){
+    det.append(el('div','grp',g.title),el('div','exp',EXP[g.title]||''));
+    for(const i of g.items){
+      const it=el('div','item'),c=el('span','chip '+i.sev.toUpperCase(),i.sev.toUpperCase());
+      const x=el('div');x.append(el('div','',i.why),el('code','',i.path));it.append(c,x);det.append(it);
+    }
+  }
+}
+render();
+</script>
