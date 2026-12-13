@@ -161,7 +161,11 @@ fn open_window(target: &EventLoopWindowTarget<Ev>, proxy: &EventLoopProxy<Ev>, w
         Err(_) => return,
     };
     let p = proxy.clone();
-    let init = format!("window.__INIT__={}; window.__LOGO__='data:image/png;base64,{}';", state_json(), b64(include_bytes!("../assets/logo.png")));
+    let init = format!(
+        "window.addEventListener('error',e=>window.ipc.postMessage('jserr:'+e.message+' @'+e.lineno+':'+e.colno));window.addEventListener('unhandledrejection',e=>window.ipc.postMessage('jserr:promise '+e.reason));window.__INIT__={}; window.__LOGO__='data:image/png;base64,{}';",
+        state_json(),
+        b64(include_bytes!("../assets/logo.png"))
+    );
     let builder = WebViewBuilder::new()
         .with_initialization_script(init)
         .with_html(include_str!("../ui/app.html"))
@@ -172,7 +176,13 @@ fn open_window(target: &EventLoopWindowTarget<Ev>, proxy: &EventLoopProxy<Ev>, w
                 "full" => run_scan(true, p.clone()),
                 "revealdata" => open_file(&data_dir()),
                 _ => {
-                    if let Some(url) = msg.strip_prefix("scan:") {
+                    if let Some(err) = msg.strip_prefix("jserr:") {
+                        // page script errors go to a log so a blank window can be diagnosed
+                        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir().join("ui-errors.log")) {
+                            use std::io::Write;
+                            let _ = writeln!(f, "{} {err}", securex_core::now());
+                        }
+                    } else if let Some(url) = msg.strip_prefix("scan:") {
                         scan_now(url.to_string(), p.clone());
                     } else if let Some(path) = msg.strip_prefix("reveal:") {
                         reveal(path);
@@ -259,7 +269,8 @@ fn main() {
                 }
             };
         }
-        Some(_) => return eprintln!("usage: securex-app [state | repos | install | uninstall]"),
+        Some("window") => {} // start normally and open the window immediately
+        Some(_) => return eprintln!("usage: securex-app [window | state | repos | install | uninstall]"),
         None => {}
     }
     // single instance: the OS frees this port when we exit or crash
@@ -292,9 +303,13 @@ fn main() {
     let mut ids: Option<(MenuId, MenuId, MenuId)> = None;
 
     let mut win: Option<(Window, WebView)> = None;
+    let mut open_now = std::env::args().nth(1).as_deref() == Some("window");
 
     event_loop.run(move |event, target, flow| {
         *flow = ControlFlow::WaitUntil(Instant::now() + POLL);
+        if std::mem::take(&mut open_now) {
+            open_window(target, &proxy, &mut win);
+        }
         match event {
             Event::UserEvent(Ev::State(j)) => call(&win, "window.onState", &j),
             Event::UserEvent(Ev::Progress(j)) => call(&win, "window.onProgress", &j),
@@ -342,6 +357,15 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    /// The webview defines a global `window.ipc`; a top-level `const ipc` in the page script collides with it
+    /// and the whole script silently fails (blank window). The page script must live in a function scope.
+    #[test]
+    fn page_script_is_function_scoped() {
+        let html = include_str!("../ui/app.html");
+        assert!(html.contains("<script>\n(function(){try{"), "wrap the page script in an IIFE");
+        assert!(html.trim_end().ends_with("})();\n</script>"));
+    }
+
     #[test]
     fn base64_matches_the_standard_vectors() {
         assert_eq!(super::b64(b"Man"), "TWFu");

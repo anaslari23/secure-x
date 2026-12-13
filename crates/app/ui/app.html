@@ -73,6 +73,7 @@ h1.pg{font-size:22px;margin:0 0 4px;font-weight:600;letter-spacing:-.01em}p.sub{
  <main id="main"></main>
 </div>
 <script>
+(function(){try{
 const $=s=>document.querySelector(s),NS='http://www.w3.org/2000/svg';
 const mk=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e};
 const ipc=m=>window.ipc.postMessage(m);
@@ -187,4 +188,7 @@ function setView(m){m.append(mk('h1','pg','Settings'),mk('p','sub','Everything i
  const b=mk('button','b','Reveal data folder');b.onclick=()=>ipc('revealdata');m.append(b)}
 function render(){nav();const m=$('#main');m.replaceChildren();rd=null;({dash,scan:scanView,threats:threatsView,repos:reposView,hist:histView,set:setView})[view](m)}
 $('#logo').src=window.__LOGO__||'';render();
+
+}catch(e){window.ipc.postMessage('jserr:'+(e&&e.stack||e))}
+})();
 </script>
