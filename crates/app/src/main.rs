@@ -3,9 +3,11 @@
 
 mod autostart;
 
-use securex_core::repos::{cached, refresh, scan_url, Snapshot};
+use securex_core::repos::{cached, mark_reviewed, mark_reviewed_many, overview, refresh, refresh_with, reviewed, scan_url, Progress};
 use securex_core::watch::Cfg;
 use securex_core::{data_dir, read_history, Entry};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
@@ -59,20 +61,66 @@ fn open_file(path: &std::path::Path) {
     let _ = std::process::Command::new("explorer").arg(path).spawn();
 }
 
-/// Events sent to the UI thread from worker threads.
+/// Events sent to the UI thread from worker threads; each carries JSON for the page.
 enum Ev {
-    Repos(String), // JSON snapshot
-    Scan(String),  // JSON result of a one-off URL scan
+    State(String),    // everything the window shows
+    Progress(String), // scan progress
+    Url(String),      // result of a one-off URL scan
 }
 
-fn json(snap: &Snapshot) -> String {
-    serde_json::to_string(snap).unwrap_or_else(|_| "{}".into())
+/// Base64 for the inline logo (tiny, so we need no crate).
+fn b64(d: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut o = String::with_capacity(d.len() * 4 / 3 + 4);
+    for c in d.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        o.push(T[(n >> 18) as usize & 63] as char);
+        o.push(T[(n >> 12) as usize & 63] as char);
+        o.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
+        o.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+    }
+    o
 }
 
-/// Rescan on a worker thread (git clones take seconds) and push the result to the open window.
-fn rescan(proxy: EventLoopProxy<Ev>) {
+/// Everything the window shows, as one JSON document.
+fn state_json() -> String {
+    let cfg = Cfg::from_env();
+    let mut snap = cached(&cfg.data);
+    if snap.roots.is_empty() {
+        snap.roots = cfg.roots.iter().map(|r| r.to_string_lossy().into_owned()).collect();
+    }
+    serde_json::json!({
+        "snap": snap,
+        "ov": overview(&cfg),
+        "hist": read_history(100),
+        "reviewed": reviewed(&cfg.data),
+    })
+    .to_string()
+}
+
+static SCANNING: AtomicBool = AtomicBool::new(false);
+
+/// Scan on a worker thread (git clones take seconds), streaming progress to the window.
+fn run_scan(full: bool, proxy: EventLoopProxy<Ev>) {
+    if SCANNING.swap(true, Ordering::SeqCst) {
+        return; // one at a time
+    }
     std::thread::spawn(move || {
-        let _ = proxy.send_event(Ev::Repos(json(&refresh(&Cfg::from_env()))));
+        let cfg = Cfg::from_env();
+        let tx = Mutex::new(proxy.clone());
+        let send = |p: &Progress| {
+            if let Ok(t) = tx.lock() {
+                let _ = t.send_event(Ev::Progress(serde_json::to_string(p).unwrap_or_default()));
+            }
+        };
+        refresh_with(&cfg, full, &|p| send(&p));
+        if full {
+            send(&Progress { phase: 2, done: 0, total: 0, current: "startup and agent files".into() });
+            securex_core::watch::tick(&cfg); // agent configs, shell rc, login items
+        }
+        send(&Progress { phase: 3, done: 0, total: 0, current: String::new() });
+        let _ = proxy.send_event(Ev::State(state_json()));
+        SCANNING.store(false, Ordering::SeqCst);
     });
 }
 
@@ -80,7 +128,7 @@ fn rescan(proxy: EventLoopProxy<Ev>) {
 fn scan_now(url: String, proxy: EventLoopProxy<Ev>) {
     std::thread::spawn(move || {
         let r = scan_url(&url);
-        let _ = proxy.send_event(Ev::Scan(serde_json::to_string(&r).unwrap_or_else(|_| "{}".into())));
+        let _ = proxy.send_event(Ev::Url(serde_json::to_string(&r).unwrap_or_else(|_| "{}".into())));
     });
 }
 
@@ -97,32 +145,45 @@ fn reveal(path: &str) {
     let _ = std::process::Command::new("explorer").arg(format!("/select,{path}")).spawn();
 }
 
-/// Native window (system webview) listing GitHub repos and what each can run or touch.
-fn open_repos_window(target: &EventLoopWindowTarget<Ev>, proxy: &EventLoopProxy<Ev>, win: &mut Option<(Window, WebView)>) {
+/// The main window (system webview): dashboard, scan, threats, repositories, history, settings.
+fn open_window(target: &EventLoopWindowTarget<Ev>, proxy: &EventLoopProxy<Ev>, win: &mut Option<(Window, WebView)>) {
     if let Some((w, _)) = win {
         w.set_focus();
         return;
     }
-    let window = match WindowBuilder::new().with_title("securex: repos").with_inner_size(LogicalSize::new(980.0, 640.0)).build(target) {
+    let window = match WindowBuilder::new()
+        .with_title("securex")
+        .with_inner_size(LogicalSize::new(1040.0, 700.0))
+        .with_min_inner_size(LogicalSize::new(860.0, 560.0))
+        .build(target)
+    {
         Ok(w) => w,
         Err(_) => return,
     };
-    let mut snap = cached(&data_dir());
-    if snap.roots.is_empty() {
-        snap.roots = Cfg::from_env().roots.iter().map(|r| r.to_string_lossy().into_owned()).collect();
-    }
     let p = proxy.clone();
+    let init = format!("window.__INIT__={}; window.__LOGO__='data:image/png;base64,{}';", state_json(), b64(include_bytes!("../assets/logo.png")));
     let builder = WebViewBuilder::new()
-        .with_initialization_script(format!("window.__INIT__={};", json(&snap)))
-        .with_html(include_str!("../ui/repos.html"))
+        .with_initialization_script(init)
+        .with_html(include_str!("../ui/app.html"))
         .with_ipc_handler(move |req| {
             let msg = req.body().as_str();
-            if msg == "refresh" {
-                rescan(p.clone());
-            } else if let Some(url) = msg.strip_prefix("scan:") {
-                scan_now(url.to_string(), p.clone());
-            } else if let Some(path) = msg.strip_prefix("reveal:") {
-                reveal(path);
+            match msg {
+                "quick" => run_scan(false, p.clone()),
+                "full" => run_scan(true, p.clone()),
+                "revealdata" => open_file(&data_dir()),
+                _ => {
+                    if let Some(url) = msg.strip_prefix("scan:") {
+                        scan_now(url.to_string(), p.clone());
+                    } else if let Some(path) = msg.strip_prefix("reveal:") {
+                        reveal(path);
+                    } else if let Some(keys) = msg.strip_prefix("reviewall:") {
+                        mark_reviewed_many(&data_dir(), &keys.split('\u{1e}').collect::<Vec<_>>());
+                        let _ = p.send_event(Ev::State(state_json()));
+                    } else if let Some(key) = msg.strip_prefix("review:") {
+                        mark_reviewed(&data_dir(), key);
+                        let _ = p.send_event(Ev::State(state_json()));
+                    }
+                }
             }
         });
     #[cfg(target_os = "linux")]
@@ -134,8 +195,13 @@ fn open_repos_window(target: &EventLoopWindowTarget<Ev>, proxy: &EventLoopProxy<
     #[cfg(not(target_os = "linux"))]
     let view = builder.build(&window);
     if let Ok(view) = view {
-        rescan(proxy.clone()); // show cached data now, fresh data when the scan lands
         *win = Some((window, view));
+    }
+}
+
+fn call(win: &Option<(Window, WebView)>, f: &str, json: &str) {
+    if let Some((_, view)) = win {
+        let _ = view.evaluate_script(&format!("{f}({json})"));
     }
 }
 
@@ -163,7 +229,7 @@ fn build_menu(hist: &[Entry]) -> (Menu, MenuId, MenuId, MenuId) {
         let _ = menu.append(&MenuItem::new(format!("{mark} {} — {}", short(&e.url), e.verdict), false, None));
     }
     let _ = menu.append(&PredefinedMenuItem::separator());
-    let inv = MenuItem::new("GitHub repos…", true, None);
+    let inv = MenuItem::new("Open securex…", true, None);
     let open = MenuItem::new("Open history file", true, None);
     let quit = MenuItem::new("Quit", true, None);
     let _ = menu.append(&inv);
@@ -174,6 +240,7 @@ fn build_menu(hist: &[Entry]) -> (Menu, MenuId, MenuId, MenuId) {
 
 fn main() {
     match std::env::args().nth(1).as_deref() {
+        Some("state") => return println!("{}", state_json()), // CLI: the JSON the window renders
         Some("repos") => {
             // CLI: print what the window would show
             for r in refresh(&Cfg::from_env()).repos {
@@ -192,7 +259,7 @@ fn main() {
                 }
             };
         }
-        Some(_) => return eprintln!("usage: securex-app [repos | install | uninstall]"),
+        Some(_) => return eprintln!("usage: securex-app [state | repos | install | uninstall]"),
         None => {}
     }
     // single instance: the OS frees this port when we exit or crash
@@ -229,16 +296,9 @@ fn main() {
     event_loop.run(move |event, target, flow| {
         *flow = ControlFlow::WaitUntil(Instant::now() + POLL);
         match event {
-            Event::UserEvent(Ev::Repos(j)) => {
-                if let Some((_, view)) = &win {
-                    let _ = view.evaluate_script(&format!("window.setData({j})"));
-                }
-            }
-            Event::UserEvent(Ev::Scan(j)) => {
-                if let Some((_, view)) = &win {
-                    let _ = view.evaluate_script(&format!("window.showScan({j})"));
-                }
-            }
+            Event::UserEvent(Ev::State(j)) => call(&win, "window.onState", &j),
+            Event::UserEvent(Ev::Progress(j)) => call(&win, "window.onProgress", &j),
+            Event::UserEvent(Ev::Url(j)) => call(&win, "window.showScan", &j),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => win = None, // frees the webview
             _ => {}
         }
@@ -269,7 +329,7 @@ fn main() {
         while let Ok(ev) = MenuEvent::receiver().try_recv() {
             if let Some((inv, open, quit)) = &ids {
                 if &ev.id == inv {
-                    open_repos_window(target, &proxy, &mut win);
+                    open_window(target, &proxy, &mut win);
                 } else if &ev.id == open {
                     open_file(&data_dir().join("history.jsonl"));
                 } else if &ev.id == quit {
@@ -278,4 +338,15 @@ fn main() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn base64_matches_the_standard_vectors() {
+        assert_eq!(super::b64(b"Man"), "TWFu");
+        assert_eq!(super::b64(b"Ma"), "TWE=");
+        assert_eq!(super::b64(b"M"), "TQ==");
+        assert_eq!(super::b64(b""), "");
+    }
 }

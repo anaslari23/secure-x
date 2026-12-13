@@ -104,3 +104,28 @@ fn scan_url_reports_without_storing_and_rejects_junk() {
     let r = scan_url(&format!("file://{}", t.path().join("x").display()));
     assert!(r.error.is_none() && r.groups.iter().any(|g| g.title == "Runs automatically"), "{r:?}");
 }
+
+#[test]
+fn full_scan_reports_progress_and_records_time_and_reviewed_roundtrips() {
+    use securex_core::repos::{cached, mark_reviewed, refresh_with, reviewed};
+    use std::sync::Mutex;
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("dev");
+    std::fs::create_dir_all(&root).unwrap();
+    repo(&root, "widget", Some("https://github.com/acme/widget.git"));
+    let cfg = Cfg { home: t.path().into(), roots: vec![root], data: t.path().join("data") };
+
+    let seen = Mutex::new(vec![]);
+    let q = refresh_with(&cfg, false, &|p| seen.lock().unwrap().push((p.phase, p.done, p.total)));
+    assert_eq!(q.full_ts, 0, "a quick scan is not a full scan");
+    let f = refresh_with(&cfg, true, &|_| {});
+    assert!(f.full_ts > 0 && f.full_ts == cached(&cfg.data).full_ts);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.first().map(|s| s.0), Some(0), "starts with the find phase");
+    assert!(seen.iter().any(|s| s.0 == 1 && s.2 == 1), "scan phase reports the total: {seen:?}");
+
+    assert!(reviewed(&cfg.data).is_empty());
+    mark_reviewed(&cfg.data, "k1");
+    mark_reviewed(&cfg.data, "k1");
+    assert_eq!(reviewed(&cfg.data), vec!["k1".to_string()], "idempotent");
+}

@@ -2,6 +2,7 @@
 """Regenerate derived logo assets from assets/logo.webp (stdlib + macOS `sips` only).
   assets/logo-dark.png            wordmark recolored for light backgrounds (READMEs, docs)
   crates/app/assets/tray-*.rgba   64x64 raw RGBA menu-bar icons: ok = green dot, alert = red dot
+  crates/app/assets/logo.png      the logo lockup shown in the window sidebar
 """
 import os, struct, subprocess, tempfile, zlib
 
@@ -113,4 +114,9 @@ for name, recolor in (("ok", False), ("alert", True)):
     os.makedirs(f"{ROOT}/crates/app/assets", exist_ok=True)
     open(f"{ROOT}/crates/app/assets/tray-{name}.rgba", "wb").write(out)
     write_png(f"{tmp}/preview-{name}.png", N, N, [out[i * N * 4:(i + 1) * N * 4] for i in range(N)])
+# --- app sidebar logo: the full lockup (mark + wordmark), light letters, tight crop, 420px wide, no metadata
+sips("-c", str(y1 - y0 + 1), str(x1 - x0 + 1), "--cropOffset", str(y0), str(x0), full, "--out", f"{tmp}/lockup.png")
+sips("--resampleWidth", "420", f"{tmp}/lockup.png", "--out", f"{tmp}/lockup420.png")
+lw, lh, lrows = read_png(f"{tmp}/lockup420.png")
+write_png(f"{ROOT}/crates/app/assets/logo.png", lw, lh, lrows)
 print("ok; previews in", tmp)

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::process::Command;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -45,6 +46,8 @@ pub struct Snapshot {
     #[serde(default)]
     pub hidden: usize, // your own repos, skipped (see owners.txt)
     pub ts: u64,
+    #[serde(default)]
+    pub full_ts: u64, // last full (cache-ignoring) scan
 }
 
 const GROUPS: [&str; 5] = ["Runs automatically", "AI agent access", "Network and credentials", "Clone-time tricks", "Other"];
@@ -190,10 +193,27 @@ pub fn cached(data: &Path) -> Snapshot {
     std::fs::read_to_string(data.join("repos.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
+/// Scan progress for a UI: phase 0 = finding repos, 1 = scanning (done/total, current repo).
+#[derive(Clone, Debug, Serialize)]
+pub struct Progress {
+    pub phase: u8,
+    pub done: usize,
+    pub total: usize,
+    pub current: String,
+}
+
 /// Find GitHub repos under the watched roots and (re)scan them, 4 at a time. Saves the snapshot.
 pub fn refresh(cfg: &Cfg) -> Snapshot {
+    refresh_with(cfg, false, &|_| {})
+}
+
+/// `full` ignores the per-commit cache and rescans everything. `on` is called as work progresses
+/// (from several threads, hence `Sync`).
+pub fn refresh_with(cfg: &Cfg, full: bool, on: &(dyn Fn(Progress) + Sync)) -> Snapshot {
     let _lock = REFRESH.lock().unwrap_or_else(|e| e.into_inner());
-    let prev = cached(&cfg.data).repos;
+    let prev_snap = cached(&cfg.data);
+    let prev = prev_snap.repos.clone();
+    on(Progress { phase: 0, done: 0, total: 0, current: String::new() });
     let mine = owners(&cfg.data);
     let all: Vec<(String, String)> = find_repos(&cfg.roots)
         .into_iter()
@@ -202,18 +222,91 @@ pub fn refresh(cfg: &Cfg) -> Snapshot {
     let is_mine = |slug: &str| slug.split('/').next().is_some_and(|o| mine.contains(&o.to_lowercase()));
     let hidden = all.iter().filter(|(_, s)| is_mine(s)).count();
     let targets: Vec<(String, String)> = all.into_iter().filter(|(_, s)| !is_mine(s)).collect();
-    let per = targets.len().div_ceil(4).max(1);
-    let prev = &prev;
-    let mut repos: Vec<RepoInfo> = std::thread::scope(|s| {
-        let hs: Vec<_> = targets.chunks(per).map(|c| s.spawn(move || c.iter().map(|(p, s)| scan_or_reuse(&prev, p, s)).collect::<Vec<_>>())).collect();
+    let total = targets.len();
+    let done = AtomicUsize::new(0);
+    let per = total.div_ceil(4).max(1);
+    let reuse: &[RepoInfo] = if full { &[] } else { &prev };
+    let mut repos: Vec<RepoInfo> = std::thread::scope(|sc| {
+        let (done, on) = (&done, on);
+        let hs: Vec<_> = targets
+            .chunks(per)
+            .map(|c| {
+                sc.spawn(move || {
+                    c.iter()
+                        .map(|(p, s)| {
+                            on(Progress { phase: 1, done: done.load(Ordering::Relaxed), total, current: s.clone() });
+                            let r = scan_or_reuse(reuse, p, s);
+                            done.fetch_add(1, Ordering::Relaxed);
+                            r
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
         hs.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
     });
     for e in changes(&prev, &repos) {
         log_entry_in(&cfg.data, &e);
     }
     repos.sort_by(|a, b| b.top.cmp(&a.top).then(a.github.to_lowercase().cmp(&b.github.to_lowercase())));
-    let snap = Snapshot { roots: cfg.roots.iter().map(|r| r.to_string_lossy().into_owned()).collect(), repos, hidden, ts: crate::now() };
+    let now = crate::now();
+    let snap = Snapshot {
+        roots: cfg.roots.iter().map(|r| r.to_string_lossy().into_owned()).collect(),
+        repos,
+        hidden,
+        ts: now,
+        full_ts: if full { now } else { prev_snap.full_ts },
+    };
     let _ = std::fs::create_dir_all(&cfg.data);
     let _ = std::fs::write(cfg.data.join("repos.json"), serde_json::to_string(&snap).unwrap());
     snap
+}
+
+/// Findings the user has marked reviewed (opaque keys made by the UI), stored in `<data>/reviewed.json`.
+pub fn reviewed(data: &Path) -> Vec<String> {
+    std::fs::read_to_string(data.join("reviewed.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+pub fn mark_reviewed(data: &Path, key: &str) {
+    mark_reviewed_many(data, &[key]);
+}
+
+/// One read and one write for any number of keys ("mark all reviewed" sets a baseline).
+pub fn mark_reviewed_many(data: &Path, keys: &[&str]) {
+    let mut v = reviewed(data);
+    let mut have: HashSet<String> = v.iter().cloned().collect();
+    let before = v.len();
+    for k in keys {
+        if v.len() < 20_000 && have.insert((*k).to_string()) {
+            v.push((*k).to_string());
+        }
+    }
+    if v.len() != before {
+        let _ = std::fs::create_dir_all(data);
+        let _ = std::fs::write(data.join("reviewed.json"), serde_json::to_string(&v).unwrap());
+    }
+}
+
+/// Dashboard numbers that don't come from scanning.
+#[derive(Clone, Debug, Serialize)]
+pub struct Overview {
+    pub clones_scanned: usize,
+    pub clones_blocked: usize,
+    pub guard_on: bool,
+    pub owners: Vec<String>,
+    pub version: &'static str,
+    pub data_dir: String,
+}
+
+pub fn overview(cfg: &Cfg) -> Overview {
+    let hist = crate::read_history(usize::MAX);
+    let shim = |e: &Entry| !e.action.starts_with("watch-");
+    Overview {
+        clones_scanned: hist.iter().filter(|e| shim(e)).count(),
+        clones_blocked: hist.iter().filter(|e| e.action == "blocked").count(),
+        guard_on: cfg.data.join(if cfg!(windows) { "bin/git.exe" } else { "bin/git" }).exists(),
+        owners: owners(&cfg.data),
+        version: env!("CARGO_PKG_VERSION"),
+        data_dir: cfg.data.to_string_lossy().into_owned(),
+    }
 }

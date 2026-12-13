@@ -1,0 +1,190 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+:root{--bg:#1c1c1e;--side:#0a0a0a;--card:#2a2a2c;--line:#3a3a3c;--txt:#f4f4f5;--mut:#a1a1a6;--green:#4ade80;--gbg:#17261a;--blue:#60a5fa;--red:#f87171;--rbg:#3a1c1c;--amb:#fbbf24;--abg:#3a2d10}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--txt);font:14px/1.45 -apple-system,system-ui,sans-serif;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);height:100vh}
+.side{background:var(--side);padding:26px 14px 18px;display:flex;flex-direction:column;gap:9px;border-right:1px solid #181818}
+.side img{width:158px;height:auto;margin:0 0 20px 6px;display:block}
+.nav{display:flex;align-items:center;gap:12px;width:100%;padding:11px 14px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--txt);font:inherit;font-size:14.5px;cursor:pointer;text-align:left}
+.nav:hover{background:#151515}.nav.on{background:#1e1e20;border-color:#59595c}
+.nav svg{width:19px;height:19px;flex:none}
+.nav .n{margin-left:auto;background:var(--rbg);color:var(--red);font-size:11px;border-radius:9px;padding:0 7px}
+.sf{margin-top:auto;color:var(--mut);font-size:12.5px;line-height:1.65;padding:0 6px}
+main{overflow:auto;padding:28px 34px 34px}
+svg.i{width:20px;height:20px;flex:none}
+.hero{display:flex;align-items:center;gap:22px;background:var(--gbg);border-radius:18px;padding:28px 34px;margin-bottom:22px}
+.hero.warn{background:var(--abg)}
+.hero .ic{width:58px;height:58px;border-radius:50%;background:#1b231d;display:grid;place-items:center;color:var(--green);flex:none}
+.hero.warn .ic{background:#2b2410;color:var(--amb)}.hero .ic svg{width:28px;height:28px}
+.hero h1{font-size:22px;margin:0 0 4px;font-weight:600;letter-spacing:-.01em}.hero p{margin:0;color:var(--mut);max-width:340px;font-size:14.5px}
+.hbtn{margin-left:auto;display:flex;flex-direction:column;gap:11px}
+button.b{background:transparent;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px 26px;font:inherit;font-size:15px;cursor:pointer}
+button.b:hover{background:#2a2a2c}button.b.sm{padding:6px 14px;font-size:13px;border-radius:8px}
+.cards3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-bottom:26px}
+.stat{background:var(--card);border-radius:12px;padding:16px 22px}.stat small{display:block;color:var(--mut);font-size:14px}.stat b{font-size:30px;font-weight:500;letter-spacing:-.02em}
+h3.sec{color:var(--mut);font-size:15.5px;font-weight:500;margin:0 0 12px}
+.opt{border:1px solid var(--line);border-radius:12px;padding:18px 20px;background:transparent;text-align:left;color:var(--txt);cursor:pointer;font:inherit}
+.opt:hover{background:#242426}.opt svg{color:var(--blue);width:24px;height:24px}
+.opt b{display:block;font-size:17px;margin:10px 0 3px;font-weight:500}.opt span{color:var(--mut);font-size:14px}
+.guard{display:flex;align-items:center;gap:14px;padding:15px 0;border-top:1px solid var(--line);font-size:16.5px}
+.guard svg{color:var(--mut)}.guard em{color:var(--mut);font-style:normal;font-size:14.5px}
+.pill{margin-left:auto;background:#14281a;color:var(--green);font-size:14px;padding:2px 14px;border-radius:14px}.pill.off{background:var(--abg);color:var(--amb)}
+h1.pg{font-size:22px;margin:0 0 4px;font-weight:600;letter-spacing:-.01em}p.sub{margin:0 0 20px;color:var(--mut)}
+.field{background:#141416;border:1px solid var(--line);color:var(--txt);border-radius:9px;padding:9px 12px;font:inherit;font-size:14px;outline:none;min-width:0}
+.field:focus{border-color:var(--blue)}
+.urlrow{display:flex;gap:10px;margin:14px 0}.urlrow .field{flex:1}
+.ringwrap{display:grid;grid-template-columns:190px minmax(0,1fr);gap:34px;align-items:center;margin:8px 0 22px}
+.ring{position:relative;width:190px;height:190px}.ring .c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.ring b{font-size:40px;font-weight:500;letter-spacing:-.03em}.ring small{font-size:12.5px;color:var(--mut)}
+.cur{font-size:13px;color:var(--mut)}.cur code{display:block;font:15px ui-monospace,Menlo,monospace;color:var(--txt);margin-top:2px;overflow-wrap:anywhere}
+.nums{display:flex;gap:30px;margin:16px 0}.nums b{display:block;font-size:22px;font-weight:500}.nums span{font-size:12.5px;color:var(--mut)}
+.ph{display:flex;align-items:center;gap:12px;color:#6b6b70;height:28px;position:relative;font-size:14px}
+.ph::before{content:"";width:11px;height:11px;border-radius:50%;border:1.5px solid #555;background:var(--bg);position:relative;z-index:1;flex:none}
+.ph:not(:last-child)::after{content:"";position:absolute;left:5px;top:20px;width:1px;height:22px;background:var(--line)}
+.ph.done{color:var(--txt)}.ph.done::before{background:var(--green);border-color:var(--green)}.ph.cur{color:var(--txt)}.ph.cur::before{border-color:var(--green);box-shadow:0 0 0 3px rgba(74,222,128,.2)}
+.ph small{color:var(--mut);margin-left:4px}
+.tabs{display:flex;gap:6px;margin:0 0 16px}.tabs button{background:none;border:1px solid transparent;border-radius:8px;color:var(--mut);padding:5px 12px;font:inherit;font-size:13px;cursor:pointer}
+.tabs button.on{border-color:var(--line);color:var(--txt);background:#232325}
+.row{border:1px solid var(--line);border-radius:12px;margin-bottom:9px;overflow:hidden}
+.rh{display:flex;align-items:center;gap:14px;padding:13px 16px;cursor:pointer}.rh:hover{background:#232325}
+.sev{width:9px;height:9px;border-radius:50%;flex:none}.sev.H{background:var(--red)}.sev.M{background:var(--amb)}.sev.G{background:var(--green)}.sev.N{background:#555}
+.rh b{display:block;font-weight:500;font-size:14.5px}.rh small{color:var(--mut);font-size:12.5px}
+.lv{margin-left:auto;font-size:12.5px}.lv.H{color:var(--red)}.lv.M{color:var(--amb)}
+.rb{padding:4px 16px 16px;border-top:1px solid var(--line)}
+.code{font:12.5px/1.6 ui-monospace,Menlo,monospace;background:#141416;border-radius:8px;padding:9px 12px;margin:12px 0 8px;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.why{color:var(--mut);font-size:13px;margin-bottom:12px}.acts{display:flex;gap:8px;align-items:center}
+.split{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:22px}
+.rl{border:1px solid var(--line);border-radius:12px;overflow:hidden;max-height:calc(100vh - 150px);overflow-y:auto}
+.rr{display:flex;align-items:center;gap:11px;padding:10px 14px;cursor:pointer;border-bottom:1px solid #2c2c2e}.rr:last-child{border:0}.rr:hover,.rr.sel{background:#242426}
+.rr b{display:block;font-weight:500;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rr small{color:var(--mut);font-size:12px}
+.gt{font-weight:500;margin:18px 0 2px}.gx{color:var(--mut);font-size:13px;margin-bottom:6px}
+.it{display:flex;gap:12px;padding:8px 0;border-top:1px solid #2c2c2e}.it code{font:12px ui-monospace,Menlo,monospace;color:var(--mut);overflow-wrap:anywhere}
+.tbl{width:100%;border-collapse:collapse;font-size:13.5px}.tbl td,.tbl th{padding:9px 10px;border-bottom:1px solid #2c2c2e;text-align:left;vertical-align:top}.tbl th{color:var(--mut);font-weight:400;font-size:12.5px}
+.tag{font-size:12px;padding:1px 9px;border-radius:10px;background:#2c2c2e;color:var(--mut);white-space:nowrap}.tag.g{background:#14281a;color:var(--green)}.tag.r{background:var(--rbg);color:var(--red)}.tag.a{background:var(--abg);color:var(--amb)}
+.set{border:1px solid var(--line);border-radius:12px;padding:6px 18px;margin-bottom:16px}.set .r{display:flex;gap:16px;padding:11px 0;border-top:1px solid #2c2c2e}.set .r:first-child{border:0}
+.set .k{color:var(--mut);width:150px;flex:none}.set .v{min-width:0;overflow-wrap:anywhere}.set code{font:12.5px ui-monospace,Menlo,monospace}
+.empty{color:var(--mut);padding:50px 10px;text-align:center}
+</style>
+<div class="app">
+ <aside class="side"><img id="logo" alt="securex"><div id="nav" style="display:flex;flex-direction:column;gap:9px"></div><div class="sf">Reads files only.<br>Nothing from a scanned repo is ever run.</div></aside>
+ <main id="main"></main>
+</div>
+<script>
+const $=s=>document.querySelector(s),NS='http://www.w3.org/2000/svg';
+const mk=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e};
+const ipc=m=>window.ipc.postMessage(m);
+const IC={
+dash:'<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+scan:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12l6-6"/>',
+warn:'<path d="M12 4l9.5 16.5h-19z"/><path d="M12 10v4.5M12 17.5v.01"/>',
+repo:'<circle cx="6" cy="5.5" r="2.2"/><circle cx="6" cy="18.5" r="2.2"/><circle cx="18" cy="9" r="2.2"/><path d="M6 7.7v8.6M18 11.2c0 4.3-7 3.2-12 7"/>',
+hist:'<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5"/><path d="M3.5 3.5v5h5M12 7.5V12l3 2"/>',
+gear:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+shield:'<path d="M12 3l8 3v6c0 5-3.4 8.2-8 9-4.6-.8-8-4-8-9V6z"/><path d="M8.7 12.2l2.3 2.3 4.3-4.6"/>',
+bolt:'<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
+radar:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/>',
+link:'<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+pr:'<circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/><path d="M6 8v8M18 16V9a2 2 0 0 0-2-2h-3M15 4l-2 3 2 3"/>',
+eye:'<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+finger:'<path d="M12 11a3 3 0 0 0-3 3c0 3 .8 5 1.8 6.4M12 7a7 7 0 0 0-7 7c0 2 .4 3.6 1 5M12 3a11 11 0 0 1 11 11c0 1.6-.2 3-.6 4.4M15 14c0 3-.8 5.4-1.8 7M8.5 5.3A9 9 0 0 0 3 12"/>',
+chev:'<path d="M6 9l6 6 6-6"/>'};
+function icon(n,cls){const s=document.createElementNS(NS,'svg');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('fill','none');s.setAttribute('stroke','currentColor');s.setAttribute('stroke-width','1.7');s.setAttribute('stroke-linecap','round');s.setAttribute('stroke-linejoin','round');s.setAttribute('class',cls||'i');s.innerHTML=IC[n];return s}
+let S=window.__INIT__||{snap:{repos:[],roots:[],hidden:0,ts:0,full_ts:0},ov:{},hist:[],reviewed:[]};
+let view='dash',run=null,urlRes=null,urlBusy=false,selRepo=null,tf='high',timer=null,rq='';
+const SEV={Crit:'H',High:'H',Med:'M',Low:'N'};
+function threats(){const rv=new Set(S.reviewed),out=[];for(const r of S.snap.repos)for(const g of r.groups)for(const i of g.items){if(i.sev==='Low')continue;out.push({r,g:g.title,i,key:[r.path,i.why,i.path].join('\u001f'),hi:i.sev==='High'||i.sev==='Crit'})}return out.map(t=>({...t,rv:rv.has(t.key)}))}
+const openHigh=()=>threats().filter(t=>t.hi&&!t.rv);
+function ago(ts){if(!ts)return null;const s=Math.max(0,Date.now()/1000-ts);if(s<60)return'just now';if(s<3600)return Math.round(s/60)+' min ago';if(s<86400){const h=Math.round(s/3600);return h+(h===1?' hour':' hours')+' ago'}const d=Math.round(s/86400);return d+(d===1?' day':' days')+' ago'}
+function nav(){const n=$('#nav');n.replaceChildren();const o=openHigh().length;
+ [['dash','dash','Dashboard'],['scan','scan','Scan'],['threats','warn','Threats'],['repos','repo','Repositories'],['hist','hist','History'],['set','gear','Settings']].forEach(([v,ic,t])=>{
+  const b=mk('button','nav'+(v===view?' on':''));b.append(icon(ic),document.createTextNode(t));if(v==='threats'&&o)b.append(mk('span','n',o));b.onclick=()=>{view=v;render()};n.append(b)})}
+function startScan(kind){if(run)return;run={full:kind==='full',t0:Date.now(),p:{phase:0,done:0,total:0,current:''}};view='scan';ipc(kind);clearInterval(timer);timer=setInterval(()=>{if(view==='scan')drawRun()},1000);render()}
+window.onProgress=p=>{if(run){run.p=p;if(view==='scan')drawRun()}};
+window.onState=s=>{S=s;if(run){run=null;clearInterval(timer);view=openHigh().length?'threats':'dash';tf='high'}render()};
+window.showScan=r=>{urlRes=r;urlBusy=false;if(view==='scan')render()};
+function dash(m){const o=openHigh(),ov=S.ov,full=ago(S.snap.full_ts);
+ let warn=false,h,p;
+ if(!ov.guard_on){warn=true;h='Clone guard is off';p="git clone isn't being scanned. Run securex-app install to turn it on."}
+ else if(o.length){warn=true;h=o.length+(o.length===1?' item needs':' items need')+' a look';p='Review once, and securex will only tell you about new ones.'}
+ else{h="You're protected";p=(full?'Last full scan '+full+'. ':'No full scan yet. ')+'No open threats.'}
+ const hero=mk('div','hero'+(warn?' warn':''));const ic=mk('div','ic');ic.append(icon(warn?'warn':'shield'));
+ const t=mk('div');t.append(mk('h1','',h),mk('p','',p));const bt=mk('div','hbtn');
+ const a=mk('button','b','Scan now'),b=mk('button','b','Full scan');a.onclick=()=>startScan('quick');b.onclick=()=>startScan('full');bt.append(a,b);hero.append(ic,t,bt);m.append(hero);
+ const c=mk('div','cards3');[['Repos watched',S.snap.repos.length+(S.snap.hidden||0)],['Clones scanned',ov.clones_scanned||0],['Clones blocked',ov.clones_blocked||0]].forEach(([l,n])=>{const d=mk('div','stat');d.append(mk('small','',l),mk('b','',n));c.append(d)});m.append(c);
+ m.append(mk('h3','sec','Choose a scan'));const g=mk('div','cards3');
+ [['bolt','Quick scan','Repos that changed since the last scan.',()=>startScan('quick')],['radar','Full scan','Every repo, agent config and startup file.',()=>startScan('full')],['link','Scan a URL','Check a repo before you clone it.',()=>{view='scan';render();setTimeout(()=>{const u=$('#url');u&&u.focus()},0)}]].forEach(([ic,t,d,f])=>{
+  const o=mk('button','opt');o.append(icon(ic),mk('b','',t),mk('span','',d));o.onclick=f;g.append(o)});m.append(g);
+ m.append(mk('h3','sec','Protection'));
+ [['pr','Clone guard','Scans every git clone first',ov.guard_on],['eye','Repo watcher','Alerts when a pull adds risky files',true],['finger','Startup and agent files','Hooks, MCP, shell rc, login items',true]].forEach(([ic,t,d,on])=>{
+  const r=mk('div','guard');r.append(icon(ic),document.createTextNode(t),mk('em','',d),mk('span','pill'+(on?'':' off'),on?'On':'Off'));m.append(r)})}
+let rd=null;
+function pct(p){return p.phase===0?3:p.phase===1?5+(p.total?90*p.done/p.total:90):p.phase===2?96:100}
+function drawRun(){if(!rd||!run)return;const p=run.p,v=Math.round(pct(p)),s=Math.round((Date.now()-run.t0)/1000);
+ rd.arc.style.strokeDashoffset=427.3*(1-v/100);rd.pc.textContent=v+'%';rd.el.textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0')+' elapsed';
+ rd.cur.textContent=p.current||(p.phase===0?'looking for repositories…':'…');rd.rp.textContent=p.done;rd.tt.textContent='of '+p.total+' repos';
+ const idx=run.full?p.phase:(p.phase>=2?3:p.phase);
+ rd.ph.forEach((d,k)=>{d.className='ph '+(k<idx?'done':k===idx?'cur':'')})}
+function scanView(m){
+ if(run){m.append(mk('h1','pg',run.full?'Full scan':'Quick scan'),mk('p','sub','Reading files only. Nothing from a repo is run.'));
+  const w=mk('div','ringwrap'),ring=mk('div','ring');const svg=document.createElementNS(NS,'svg');svg.setAttribute('width',190);svg.setAttribute('height',190);svg.setAttribute('viewBox','0 0 176 176');
+  for(let i=0;i<60;i++){const a=i*Math.PI/30,l=document.createElementNS(NS,'line');l.setAttribute('x1',88+Math.sin(a)*79);l.setAttribute('y1',88-Math.cos(a)*79);l.setAttribute('x2',88+Math.sin(a)*(i%5?82:85));l.setAttribute('y2',88-Math.cos(a)*(i%5?82:85));l.setAttribute('stroke','#4a4a4e');l.setAttribute('stroke-width',i%5?1:1.5);svg.append(l)}
+  const tr=document.createElementNS(NS,'circle');[['cx',88],['cy',88],['r',68],['fill','none'],['stroke','#2a2a2c'],['stroke-width',9]].forEach(([k,v])=>tr.setAttribute(k,v));svg.append(tr);
+  const arc=document.createElementNS(NS,'circle');[['cx',88],['cy',88],['r',68],['fill','none'],['stroke','#4ade80'],['stroke-width',9],['stroke-linecap','round'],['stroke-dasharray',427.3],['stroke-dashoffset',427.3],['transform','rotate(-90 88 88)']].forEach(([k,v])=>arc.setAttribute(k,v));arc.style.transition='stroke-dashoffset .3s';svg.append(arc);
+  const c=mk('div','c'),pc=mk('b','','0%'),el=mk('small','','0:00 elapsed');c.append(pc,el);ring.append(svg,c);
+  const r=mk('div'),cu=mk('div','cur','Reading'),cd=mk('code','','');cu.append(cd);
+  const nums=mk('div','nums'),n1=mk('div'),rp=mk('b','','0'),tt=mk('span','','of 0 repos');n1.append(rp,tt);nums.append(n1);
+  const tl=mk('div');const names=run.full?['Find repositories','Scan repositories','Check startup and agent files','Build report']:['Find repositories','Scan repositories that changed','Build report'];
+  const ph=names.map(n=>{const d=mk('div','ph',n);tl.append(d);return d});r.append(cu,nums,tl);w.append(ring,r);m.append(w);
+  rd={arc,pc,el,cur:cd,rp,tt,ph};drawRun();return}
+ m.append(mk('h1','pg','Scan'),mk('p','sub','Choose what to scan. Scans only read files; nothing from a repo is run.'));
+ const b=mk('div','hbtn');b.style.cssText='flex-direction:row;margin:0 0 22px';const q=mk('button','b','Quick scan'),f=mk('button','b','Full scan');q.onclick=()=>startScan('quick');f.onclick=()=>startScan('full');b.append(q,f);m.append(b);
+ m.append(mk('h3','sec','Scan a URL before you clone it'));
+ const row=mk('div','urlrow'),u=mk('input','field');u.id='url';u.placeholder='https://github.com/owner/repo';const go=mk('button','b',urlBusy?'Scanning…':'Scan');
+ const doit=()=>{const v=u.value.trim();if(!v||urlBusy)return;urlBusy=true;urlRes=null;ipc('scan:'+v);go.textContent='Scanning…'};
+ go.onclick=doit;u.onkeydown=e=>{if(e.key==='Enter')doit()};row.append(u,go);m.append(row);
+ if(urlRes){const r=urlRes;m.append(mk('div','gt',r.github+'  ·  '+(r.error?'not scanned':r.verdict)));if(r.error)m.append(mk('div','gx',r.error));else if(!r.groups.length)m.append(mk('div','gx','Nothing risky found in the committed files.'));groups(m,r.groups)}}
+const EXP={"Runs automatically":"Code that can execute when you open the folder in an editor or install its dependencies.","AI agent access":"Config or text that steers AI coding agents: hooks, MCP servers, instructions.","Network and credentials":"Downloads, webhooks, or reads of key and credential files.","Clone-time tricks":"Paths, symlinks or submodules that abuse how git checks files out.","Other":""};
+function groups(m,gs){for(const g of gs){m.append(mk('div','gt',g.title),mk('div','gx',EXP[g.title]||''));for(const i of g.items){const it=mk('div','it'),x=mk('div');x.append(mk('div','',i.why),mk('code','',i.path));it.append(mk('span','lv '+SEV[i.sev],i.sev==='Crit'?'Critical':i.sev==='Med'?'Medium':i.sev),x);m.append(it)}}}
+function threatsView(m){const all=threats(),open=all.filter(t=>!t.rv),hi=open.filter(t=>t.hi),md=open.filter(t=>!t.hi),rv=all.filter(t=>t.rv);
+ m.append(mk('h1','pg',hi.length?hi.length+(hi.length===1?' item needs':' items need')+' a look':'Nothing needs a look'),mk('p','sub',(S.snap.repos.filter(r=>!r.groups.some(g=>g.items.some(i=>i.sev==='High'||i.sev==='Crit'))).length)+' repos have no high-risk findings. Nothing was changed on disk.'));
+ const tabs=mk('div','tabs');[['high','High',hi],['med','Medium',md],['rev','Reviewed',rv],['all','All',all]].forEach(([k,l,a])=>{const b=mk('button',tf===k?'on':'',l+' '+a.length);b.onclick=()=>{tf=k;render()};tabs.append(b)});
+ const lst=({high:hi,med:md,rev:rv,all:all})[tf].filter(t=>!t.rv);if(lst.length){const ma=mk('button','b sm','Mark '+lst.length+' as reviewed');ma.style.marginLeft='auto';ma.onclick=()=>ipc('reviewall:'+lst.map(t=>t.key).join('\u001e'));tabs.append(ma)}
+ m.append(tabs);
+ const list={high:hi,med:md,rev:rv,all:all}[tf];if(!list.length){m.append(mk('div','empty','Nothing here.'));return}
+ for(const t of list.slice(0,200)){const row=mk('div','row'),h=mk('div','rh');const d=mk('div');d.append(mk('b','',t.i.why),mk('small','',t.r.github+'  ·  '+t.g));
+  const lv=SEV[t.i.sev];h.append(mk('span','sev '+lv),d,mk('span','lv '+lv,t.i.sev==='Crit'?'Critical':t.i.sev==='Med'?'Medium':t.i.sev),icon('chev'));
+  const b=mk('div','rb');b.hidden=true;b.append(mk('div','code',t.i.path),mk('div','why',EXP[t.g]||''));
+  const a=mk('div','acts'),rv2=mk('button','b sm','Reveal in Finder');rv2.onclick=()=>ipc('reveal:'+t.r.path);a.append(rv2);
+  if(!t.rv){const mr=mk('button','b sm','Mark reviewed');mr.onclick=()=>ipc('review:'+t.key);a.append(mr)}
+  b.append(a);h.onclick=()=>{b.hidden=!b.hidden};row.append(h,b);m.append(row)}}
+function reposView(m){m.append(mk('h1','pg','Repositories'),mk('p','sub',S.snap.repos.length+' GitHub repos from other accounts'+(S.snap.hidden?'  ·  '+S.snap.hidden+' of yours hidden':'')+'.'));
+ const q=mk('input','field');q.placeholder='Filter repos';q.value=rq;q.style.cssText='width:100%;margin-bottom:14px';
+ const sp=mk('div','split'),l=mk('div','rl'),d=mk('div');
+ const sum=r=>{if(r.error)return'not scanned';const hi=r.groups.reduce((n,g)=>n+g.items.filter(i=>i.sev==='High'||i.sev==='Crit').length,0),n=r.groups.reduce((n,g)=>n+g.items.length,0);return !n?'nothing risky':hi?hi+' high-risk, '+(n-hi)+' other':n+' to review'};
+ const col=r=>r.error?'N':r.top==='Crit'||r.top==='High'?'H':r.top==='Med'?'M':'G';
+ function paint(){l.replaceChildren();d.replaceChildren();const rs=S.snap.repos.filter(r=>r.github.toLowerCase().includes(rq.toLowerCase()));
+  if(!rs.some(r=>r.path===selRepo))selRepo=rs.length?rs[0].path:null;
+  if(!rs.length){l.append(mk('div','empty',S.snap.repos.length?'No match.':'No GitHub repos found yet. Add folders in '+(S.ov.data_dir||'~/.secure-x')+'/roots.txt.'));return}
+  for(const r of rs){const row=mk('div','rr'+(r.path===selRepo?' sel':''));const x=mk('div');x.style.minWidth=0;x.append(mk('b','',r.github),mk('small','',sum(r)+' · '+r.path.split('/').slice(-2).join('/')));row.append(mk('span','sev '+col(r)),x);row.onclick=()=>{selRepo=r.path;paint()};l.append(row)}
+  const r=S.snap.repos.find(x=>x.path===selRepo);if(!r)return;
+  d.append(mk('div','gt',r.github),mk('div','gx',r.path));const b=mk('button','b sm','Reveal in Finder');b.onclick=()=>ipc('reveal:'+r.path);d.append(b);
+  if(r.error)d.append(mk('div','gx',r.error));else if(!r.groups.length)d.append(mk('div','gx','Nothing risky found in the committed files.'));groups(d,r.groups)}
+ q.oninput=()=>{rq=q.value;paint()};sp.append(l,d);m.append(q,sp);paint()}
+const LBL={allowed:['Clone allowed','g'],blocked:['Clone blocked','r'],forced:['Clone forced','a'],'scan-failed':['Scan failed','a'],'watch-file':['Config changed','a'],'watch-repo':['New repo','a'],'watch-update':['Repo updated','r'],'watch-install':['New install','a']};
+function histView(m){m.append(mk('h1','pg','History'),mk('p','sub','Clone scans and alerts, newest first.'));
+ if(!S.hist.length){m.append(mk('div','empty','Nothing yet. Run git clone and it will show up here.'));return}
+ const t=mk('table','tbl'),th=mk('tr');['When','What','Result',''].forEach(x=>th.append(mk('th','',x)));t.append(th);
+ for(const e of S.hist.slice().reverse()){const tr=mk('tr'),[l,c]=LBL[e.action]||[e.action,''];
+  const tg=mk('td');tg.append(mk('div','',e.url.replace(/^https?:\/\//,'')));if(e.top&&e.top[0]){const s=mk('div','',e.top[0]);s.style.cssText='color:var(--mut);font-size:12px';tg.append(s)}
+  const ac=mk('td');ac.append(mk('span','tag '+c,l));tr.append(mk('td','',ago(e.ts)||''),tg,mk('td','',e.verdict),ac);t.append(tr)}m.append(t)}
+function setView(m){m.append(mk('h1','pg','Settings'),mk('p','sub','Everything is a plain file in your data folder.'));
+ const sec=(rows)=>{const s=mk('div','set');for(const [k,v] of rows){const r=mk('div','r');r.append(mk('div','k',k));const x=mk('div','v');if(Array.isArray(v)){x.append(...(v.length?v:['(none)']).map(a=>{const c=mk('div');c.append(mk('code','',a));return c}))}else x.textContent=v;r.append(x);s.append(r)}return s};
+ m.append(sec([['Watched folders',S.snap.roots||[]],['Edit with',(S.ov.data_dir||'~/.secure-x')+'/roots.txt (one folder per line)'],['Hidden accounts',S.ov.owners||[]],['Edit with',(S.ov.data_dir||'~/.secure-x')+'/owners.txt (one GitHub login per line)']]));
+ m.append(sec([['Clone guard',S.ov.guard_on?'On':'Off. Run securex-app install'],['Version','securex '+(S.ov.version||'')],['Data folder',S.ov.data_dir||'']]));
+ const b=mk('button','b','Reveal data folder');b.onclick=()=>ipc('revealdata');m.append(b)}
+function render(){nav();const m=$('#main');m.replaceChildren();rd=null;({dash,scan:scanView,threats:threatsView,repos:reposView,hist:histView,set:setView})[view](m)}
+$('#logo').src=window.__LOGO__||'';render();
+</script>
