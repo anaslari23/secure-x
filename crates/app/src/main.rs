@@ -213,6 +213,31 @@ fn open_window(target: &EventLoopWindowTarget<Ev>, proxy: &EventLoopProxy<Ev>, w
     }
 }
 
+/// macOS only delivers Cmd+V / Cmd+C / Cmd+A to a web view through an Edit menu, and a Dock app needs
+/// the usual app and Window menus anyway (Cmd+Q, Cmd+W, Cmd+M).
+#[cfg(target_os = "macos")]
+fn install_app_menu() {
+    use tray_icon::menu::Submenu;
+    let m = Menu::new();
+    let app = Submenu::new("securex", true);
+    let _ = app.append_items(&[&PredefinedMenuItem::hide(None), &PredefinedMenuItem::hide_others(None), &PredefinedMenuItem::show_all(None), &PredefinedMenuItem::separator(), &PredefinedMenuItem::quit(None)]);
+    let edit = Submenu::new("Edit", true);
+    let _ = edit.append_items(&[
+        &PredefinedMenuItem::undo(None),
+        &PredefinedMenuItem::redo(None),
+        &PredefinedMenuItem::separator(),
+        &PredefinedMenuItem::cut(None),
+        &PredefinedMenuItem::copy(None),
+        &PredefinedMenuItem::paste(None),
+        &PredefinedMenuItem::select_all(None),
+    ]);
+    let window = Submenu::new("Window", true);
+    let _ = window.append_items(&[&PredefinedMenuItem::minimize(None), &PredefinedMenuItem::close_window(None)]);
+    let _ = m.append_items(&[&app, &edit, &window]);
+    m.init_for_nsapp();
+    std::mem::forget(m); // the menu must outlive the call
+}
+
 fn call(win: &Option<(Window, WebView)>, f: &str, json: &str) {
     if let Some((_, view)) = win {
         let _ = view.evaluate_script(&format!("{f}({json})"));
@@ -322,10 +347,16 @@ fn main() {
 
     let mut win: Option<(Window, WebView)> = None;
     // opened by hand (Finder, Launchpad, `window`): show the window. Login item (`--background`): stay in the tray.
+    #[cfg(target_os = "macos")]
+    let mut menu_pending = true;
     let mut open_now = std::env::args().nth(1).as_deref() != Some("--background");
 
     event_loop.run(move |event, target, flow| {
         *flow = ControlFlow::WaitUntil(Instant::now() + POLL);
+        #[cfg(target_os = "macos")]
+        if std::mem::take(&mut menu_pending) {
+            install_app_menu(); // after launch finishes, or the system default menu replaces ours
+        }
         if std::mem::take(&mut open_now) {
             open_window(target, &proxy, &mut win);
         }

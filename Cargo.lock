@@ -1842,7 +1842,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "securex-app"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "securex-core",
  "serde_json",
@@ -1854,7 +1854,7 @@ dependencies = [
 
 [[package]]
 name = "securex-core"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "regex",
  "serde",
@@ -1864,7 +1864,7 @@ dependencies = [
 
 [[package]]
 name = "securex-shim"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "securex-core",
 ]
