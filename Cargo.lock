@@ -1848,6 +1848,7 @@ dependencies = [
  "serde_json",
  "tao",
  "tauri-winrt-notification",
+ "tempfile",
  "tray-icon",
  "wry",
 ]

@@ -36,14 +36,19 @@ const BEGIN: &str = "# >>> securex >>>";
 #[cfg(any(test, unix))]
 const END: &str = "# <<< securex <<<";
 
-/// Append the PATH block (idempotent).
+/// Puts our shim folder FIRST on PATH, wherever it already is. macOS login shells run `path_helper`
+/// after `.zshenv`, which pushes our folder behind /usr/bin and Homebrew, so a "skip if already on
+/// PATH" check leaves `git` unscanned in a normal Terminal window. Works in zsh and bash.
+#[cfg(any(test, unix))]
+const BODY: &str = r#"if [ -n "$ZSH_VERSION" ]; then path=("$HOME/.secure-x/bin" ${path:#"$HOME/.secure-x/bin"}); else PATH="$HOME/.secure-x/bin:${PATH//:$HOME\/.secure-x\/bin/}"; export PATH; fi"#;
+
+/// Write the PATH block at the end of the file (so it runs after anything else that edits PATH).
+/// Idempotent; an older version of the block is replaced.
 #[cfg(any(test, unix))]
 fn add_block(text: &str) -> String {
-    if text.contains(BEGIN) {
-        return text.to_string();
-    }
+    let text = remove_block(text);
     let nl = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
-    format!("{text}{nl}{BEGIN}\ncase \":$PATH:\" in *\":$HOME/.secure-x/bin:\"*) ;; *) export PATH=\"$HOME/.secure-x/bin:$PATH\" ;; esac\n{END}\n")
+    format!("{text}{nl}{BEGIN}\n{BODY}\n{END}\n")
 }
 
 /// Remove the PATH block, leaving everything else untouched.
@@ -55,15 +60,13 @@ fn remove_block(text: &str) -> String {
     format!("{}{}", &text[..a], &text[end..])
 }
 
-/// zsh startup files: .zshenv covers non-interactive shells (agents, scripts), .zshrc covers your terminal
-/// (macOS path_helper reorders PATH for login shells, so .zshenv alone isn't enough).
+/// Startup files that get the PATH block. zsh: `.zshenv` (every shell), `.zprofile` (login shells, runs
+/// after macOS path_helper) and `.zshrc` (interactive shells). bash files only if you already have them.
 #[cfg(unix)]
 fn rc_files() -> Vec<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let mut v = vec![home.join(".zshenv"), home.join(".zshrc")];
-    if cfg!(target_os = "linux") {
-        v.push(home.join(".bashrc")); // the PATH block is valid bash and zsh
-    }
+    let mut v: Vec<PathBuf> = [".zshenv", ".zprofile", ".zshrc"].iter().map(|f| home.join(f)).collect();
+    v.extend([".bash_profile", ".bashrc", ".profile"].iter().map(|f| home.join(f)).filter(|p| p.exists()));
     v
 }
 
@@ -94,7 +97,11 @@ fn uninstall_shim() {
         if let Ok(old) = std::fs::read_to_string(&rc) {
             let new = remove_block(&old);
             if new != old {
-                let _ = std::fs::write(&rc, new);
+                if new.trim().is_empty() {
+                    let _ = std::fs::remove_file(&rc); // we created it, nothing else was in it
+                } else {
+                    let _ = std::fs::write(&rc, new);
+                }
                 securex_core::watch::accept(&cfg, &rc);
             }
         }
@@ -195,11 +202,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn old_block_is_upgraded_not_duplicated() {
+        let old = format!("export A=1\n{BEGIN}\ncase \":$PATH:\" in *\":$HOME/.secure-x/bin:\"*) ;; *) export PATH=\"$HOME/.secure-x/bin:$PATH\" ;; esac\n{END}\nexport B=2\n");
+        let new = add_block(&old);
+        assert_eq!(new.matches(BEGIN).count(), 1);
+        assert!(new.contains("ZSH_VERSION") && !new.contains("case \":$PATH:\""), "{new}");
+        assert!(new.trim_end().ends_with(END), "block must be last so it runs after other PATH edits");
+        assert!(new.contains("export B=2") && new.contains("export A=1"));
+    }
+
+    /// The real bug: with the shim folder already on PATH but behind /usr/bin (what macOS login shells do),
+    /// sourcing the block must still put it first, in zsh and in bash.
+    #[cfg(unix)]
+    #[test]
+    fn block_moves_shim_dir_to_the_front_even_if_already_on_path() {
+        let home = tempfile::tempdir().unwrap();
+        let rc = home.path().join("rc");
+        std::fs::write(&rc, add_block("")).unwrap();
+        for (sh, show) in [("zsh", "print -r -- ${path[1]}"), ("bash", "echo ${PATH%%:*}")] {
+            if Command::new(sh).arg("-c").arg("true").status().is_err() {
+                continue; // shell not installed
+            }
+            let script = format!("PATH=/usr/bin:/bin:$HOME/.secure-x/bin:/opt/x; . {}; {show}", rc.display());
+            let out = Command::new(sh).arg("-c").arg(&script).env("HOME", home.path()).output().unwrap();
+            let first = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            assert_eq!(first, format!("{}/.secure-x/bin", home.path().display()), "{sh}: {}", String::from_utf8_lossy(&out.stderr));
+        }
+    }
+
+    #[test]
     fn block_is_idempotent_and_reversible() {
         let orig = "export A=1\nalias x=y";
         let once = add_block(orig);
         assert_eq!(add_block(&once), once, "second add must be a no-op");
         assert!(once.contains(".secure-x/bin"));
+        assert_eq!(once.matches(BEGIN).count(), 1);
         assert_eq!(remove_block(&once), "export A=1\nalias x=y\n");
         assert_eq!(remove_block("untouched\n"), "untouched\n");
     }
