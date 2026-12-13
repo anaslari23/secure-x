@@ -456,7 +456,7 @@ mod tests {
     /// and the whole script silently fails (blank window). The page script must live in a function scope.
     #[test]
     fn page_script_is_function_scoped() {
-        let html = include_str!("../ui/app.html");
+        let html = include_str!("../ui/app.html").replace("\r\n", "\n"); // Windows checkouts convert line endings
         assert!(html.contains("<script>\n(function(){try{"), "wrap the page script in an IIFE");
         assert!(html.trim_end().ends_with("})();\n</script>"));
     }
