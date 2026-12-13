@@ -131,3 +131,60 @@ fn full_scan_reports_progress_and_records_time_and_reviewed_roundtrips() {
     mark_reviewed(&cfg.data, "k1");
     assert_eq!(reviewed(&cfg.data), vec!["k1".to_string()], "idempotent");
 }
+
+#[test]
+fn the_same_repo_in_two_folders_is_scanned_once_and_shared() {
+    use securex_core::repos::refresh_with;
+    use std::sync::Mutex;
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("dev");
+    std::fs::create_dir_all(&root).unwrap();
+    repo(&root, "widget", Some("https://github.com/acme/widget.git"));
+    assert!(Command::new("cp").args(["-R", root.join("widget").to_str().unwrap(), root.join("widget-copy").to_str().unwrap()]).status().unwrap().success());
+    let cfg = Cfg { home: t.path().into(), roots: vec![root], data: t.path().join("data") };
+    let totals = Mutex::new(vec![]);
+    let snap = refresh_with(&cfg, false, &|p| totals.lock().unwrap().push(p.total));
+    assert_eq!(snap.repos.len(), 2, "both locations are kept: {snap:?}");
+    assert!(totals.lock().unwrap().iter().all(|&n| n <= 1), "scanned once, not twice: {:?}", totals.lock().unwrap());
+    assert_eq!(snap.repos[0].groups.len(), snap.repos[1].groups.len(), "same findings");
+    assert_ne!(snap.repos[0].path, snap.repos[1].path);
+}
+
+#[test]
+fn hidden_counts_distinct_repos_not_clones() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("dev");
+    std::fs::create_dir_all(&root).unwrap();
+    repo(&root, "mine-a", Some("https://github.com/me/mine.git"));
+    repo(&root, "mine-b", Some("https://github.com/me/mine.git"));
+    repo(&root, "other", Some("https://github.com/acme/other.git"));
+    let data = t.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("owners.txt"), "me\n").unwrap();
+    let snap = refresh(&Cfg { home: t.path().into(), roots: vec![root], data });
+    assert_eq!((snap.repos.len(), snap.hidden), (1, 1), "{snap:?}");
+}
+
+#[test]
+fn cancelling_keeps_the_previous_results() {
+    use securex_core::repos::{cancel, cached, refresh_with};
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("dev");
+    std::fs::create_dir_all(&root).unwrap();
+    for (n, u) in [("a", "acme/a"), ("b", "acme/b"), ("c", "acme/c")] {
+        repo(&root, n, Some(&format!("https://github.com/{u}.git")));
+    }
+    let cfg = Cfg { home: t.path().into(), roots: vec![root], data: t.path().join("data") };
+    let base = refresh(&cfg);
+    assert_eq!((base.repos.len(), base.full_ts), (3, 0));
+    let out = refresh_with(&cfg, true, &|p| {
+        if p.phase == 1 {
+            cancel();
+        }
+    });
+    assert_eq!(out.full_ts, 0, "a cancelled full scan must not count as a full scan");
+    assert_eq!(cached(&cfg.data).full_ts, 0);
+    assert_eq!(cached(&cfg.data).repos.len(), 3, "previous results kept");
+    // and the next scan is not affected by the old cancel
+    assert!(refresh_with(&cfg, true, &|_| {}).full_ts > 0);
+}

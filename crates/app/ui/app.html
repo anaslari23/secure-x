@@ -101,7 +101,7 @@ finger:'<path d="M12 11a3 3 0 0 0-3 3c0 3 .8 5 1.8 6.4M12 7a7 7 0 0 0-7 7c0 2 .4
 chev:'<path d="M6 9l6 6 6-6"/>'};
 function icon(n,cls){const s=document.createElementNS(NS,'svg');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('fill','none');s.setAttribute('stroke','currentColor');s.setAttribute('stroke-width','1.7');s.setAttribute('stroke-linecap','round');s.setAttribute('stroke-linejoin','round');s.setAttribute('class',cls||'i');s.innerHTML=IC[n];return s}
 let S=window.__INIT__||{snap:{repos:[],roots:[],hidden:0,ts:0,full_ts:0},ov:{},hist:[],reviewed:[]};
-let view='dash',run=null,urlRes=null,urlBusy=false,selRepo=null,tf='high',timer=null,rq='';
+let view=window.__VIEW__||'dash',run=null,urlRes=null,urlBusy=false,selRepo=null,tf='high',timer=null,rq='';
 const SEV={Crit:'H',High:'H',Med:'M',Low:'N'};
 const RANK={Low:0,Med:1,High:2,Crit:3},LABEL={Crit:'Critical',High:'High',Med:'Medium',Low:'Low'};
 const RULES={
@@ -140,11 +140,22 @@ const RULES={
 'submodule-url':{t:'Submodule with a risky address',w:'A submodule points at a local path or an unusual address.',y:'Some of these are used to run commands during clone.',d:"Don't clone with submodules."},
 'npmrc':{t:'Package-manager config that can run a program',w:'.npmrc or .yarnrc points the package manager at a custom program.',y:'It runs when you install packages.',d:'Read the file before installing.'},
 'large-file':{t:'File too big to inspect',w:'A file over 256 KB that securex did not read.',y:'It could hold anything.',d:'Usually data or media. Ignore unless the project is unfamiliar.'}};
-const keyOf=(r,i)=>[r.path,i.rule||i.why,i.path].join('\u001f');
-function flat(){const rv=new Set(S.reviewed),out=[];for(const r of S.snap.repos)for(const g of r.groups)for(const i of g.items){if(i.sev==='Low')continue;const k=keyOf(r,i);out.push({r,cat:g.title,i,k,hi:i.sev==='High'||i.sev==='Crit',rv:rv.has(k)})}return out}
+const rk=r=>r.github.toLowerCase();
+const keyOf=(r,i)=>[rk(r),i.rule||i.why,i.path].join('\u001f');
+let _ms=null,_m=null;
+/** One entry per GitHub repo: the same repo cloned in several folders is listed once, with all its locations. */
+function M(){if(_ms===S)return _m;const m=new Map(),rank=t=>t?RANK[t]:-1;
+ for(const r of S.snap.repos){const k=rk(r);let e=m.get(k);
+  if(!e){m.set(k,{...r,paths:[r.path],groups:r.groups.map(g=>({title:g.title,items:[...g.items]}))});continue}
+  e.paths.push(r.path);
+  for(const g of r.groups){let t=e.groups.find(x=>x.title===g.title);if(!t){t={title:g.title,items:[]};e.groups.push(t)}
+   for(const i of g.items)if(!t.items.some(x=>x.rule===i.rule&&x.path===i.path&&x.line===i.line))t.items.push(i)}
+  if(rank(r.top)>rank(e.top))e.top=r.top;if(e.error&&!r.error)e.error=null}
+ _ms=S;_m=[...m.values()];return _m}
+function flat(){const rv=new Set(S.reviewed),out=[];for(const r of M())for(const g of r.groups)for(const i of g.items){if(i.sev==='Low')continue;const k=keyOf(r,i);out.push({r,cat:g.title,i,k,hi:i.sev==='High'||i.sev==='Crit',rv:rv.has(k)})}return out}
 function byRule(list){const m=new Map();for(const t of list){const id=t.i.rule||t.i.why;let g=m.get(id);if(!g){g={rule:id,sev:'Low',items:[]};m.set(id,g)}g.items.push(t);if(RANK[t.i.sev]>RANK[g.sev])g.sev=t.i.sev}
  return [...m.values()].sort((a,b)=>RANK[b.sev]-RANK[a.sev]||b.items.length-a.items.length)}
-function bundle(list){const m=new Map();for(const t of list){let e=m.get(t.r.path);if(!e){e={r:t.r,list:[]};m.set(t.r.path,e)}e.list.push(t)}
+function bundle(list){const m=new Map();for(const t of list){let e=m.get(rk(t.r));if(!e){e={r:t.r,list:[]};m.set(rk(t.r),e)}e.list.push(t)}
  return [...m.values()].map(e=>({r:e.r,rules:byRule(e.list)})).sort((a,b)=>RANK[b.rules[0].sev]-RANK[a.rules[0].sev]||a.r.github.localeCompare(b.r.github))}
 function listFor(tab){const all=flat();return tab==='high'?all.filter(t=>t.hi&&!t.rv):tab==='med'?all.filter(t=>!t.hi&&!t.rv):tab==='rev'?all.filter(t=>t.rv):all}
 const openHigh=()=>bundle(listFor('high')).flatMap(b=>b.rules);
@@ -154,7 +165,8 @@ function nav(){const n=$('#nav');n.replaceChildren();const o=openHigh().length;
   const b=mk('button','nav'+(v===view?' on':''));b.append(icon(ic),document.createTextNode(t));if(v==='threats'&&o)b.append(mk('span','n',o));b.onclick=()=>{view=v;render()};n.append(b)})}
 function startScan(kind){if(run)return;run={full:kind==='full',t0:Date.now(),p:{phase:0,done:0,total:0,current:''}};view='scan';ipc(kind);clearInterval(timer);timer=setInterval(()=>{if(view==='scan')drawRun()},1000);render()}
 window.onProgress=p=>{if(run){run.p=p;if(view==='scan')drawRun()}};
-window.onState=s=>{S=s;if(run){run=null;clearInterval(timer);view=openHigh().length?'threats':'dash';tf='high'}render()};
+window.onState=s=>{S=s;if(run){const c=run.cancelled;run=null;clearInterval(timer);view=!c&&openHigh().length?'threats':'dash';tf='high'}render()};
+window.goTo=v=>{view=v;render()};
 window.showScan=r=>{urlRes=r;urlBusy=false;if(view==='scan')render()};
 function dash(m){const o=openHigh(),ov=S.ov,full=ago(S.snap.full_ts);
  let warn=false,h,p;
@@ -164,7 +176,7 @@ function dash(m){const o=openHigh(),ov=S.ov,full=ago(S.snap.full_ts);
  const hero=mk('div','hero'+(warn?' warn':''));const ic=mk('div','ic');ic.append(icon(warn?'warn':'shield'));
  const t=mk('div');t.append(mk('h1','',h),mk('p','',p));const bt=mk('div','hbtn');
  const a=mk('button','b','Scan now'),b=mk('button','b','Full scan');a.onclick=()=>startScan('quick');b.onclick=()=>startScan('full');bt.append(a,b);hero.append(ic,t,bt);m.append(hero);
- const c=mk('div','cards3');[['Repos watched',S.snap.repos.length+(S.snap.hidden||0)],['Clones scanned',ov.clones_scanned||0],['Clones blocked',ov.clones_blocked||0]].forEach(([l,n])=>{const d=mk('div','stat');d.append(mk('small','',l),mk('b','',n));c.append(d)});m.append(c);
+ const c=mk('div','cards3');[['Repos watched',M().length,S.snap.hidden?S.snap.hidden+(S.snap.hidden===1?' of yours is':' of yours are')+' hidden':''],['Clones scanned',ov.clones_scanned||0,''],['Clones blocked',ov.clones_blocked||0,'']].forEach(([l,n,x])=>{const d=mk('div','stat');d.append(mk('small','',l),mk('b','',n));if(x){const e=mk('small','',x);e.style.cssText='margin-top:2px;font-size:12px';d.append(e)}c.append(d)});m.append(c);
  m.append(mk('h3','sec','Choose a scan'));const g=mk('div','cards3');
  [['bolt','Quick scan','Repos that changed since the last scan.',()=>startScan('quick')],['radar','Full scan','Every repo, agent config and startup file.',()=>startScan('full')],['link','Scan a URL','Check a repo before you clone it.',()=>{view='scan';render();setTimeout(()=>{const u=$('#url');u&&u.focus()},0)}]].forEach(([ic,t,d,f])=>{
   const o=mk('button','opt');o.append(icon(ic),mk('b','',t),mk('span','',d));o.onclick=f;g.append(o)});m.append(g);
@@ -188,7 +200,9 @@ function scanView(m){
   const r=mk('div'),cu=mk('div','cur','Reading'),cd=mk('code','','');cu.append(cd);
   const nums=mk('div','nums'),n1=mk('div'),rp=mk('b','','0'),tt=mk('span','','of 0 repos');n1.append(rp,tt);nums.append(n1);
   const tl=mk('div');const names=run.full?['Find repositories','Scan repositories','Check startup and agent files','Build report']:['Find repositories','Scan repositories that changed','Build report'];
-  const ph=names.map(n=>{const d=mk('div','ph',n);tl.append(d);return d});r.append(cu,nums,tl);w.append(ring,r);m.append(w);
+  const ph=names.map(n=>{const d=mk('div','ph',n);tl.append(d);return d});const cb=mk('button','b sm','Cancel scan');cb.style.marginTop='16px';
+  cb.onclick=()=>{run.cancelled=true;cb.disabled=true;cb.textContent='Cancelling… finishing the repo in progress';ipc('cancel')};
+  r.append(cu,nums,tl,cb);w.append(ring,r);m.append(w);
   rd={arc,pc,el,cur:cd,rp,tt,ph};drawRun();return}
  m.append(mk('h1','pg','Scan'),mk('p','sub','Choose what to scan. Scans only read files; nothing from a repo is run.'));
  const b=mk('div','hbtn');b.style.cssText='flex-direction:row;margin:0 0 22px';const q=mk('button','b','Quick scan'),f=mk('button','b','Full scan');q.onclick=()=>startScan('quick');f.onclick=()=>startScan('full');b.append(q,f);m.append(b);
@@ -225,24 +239,25 @@ function threatsView(m){
  tabs.append(q);if(un.length){const ma=mk('button','b sm','Mark '+un.length+' as reviewed');ma.onclick=()=>ipc('reviewall:'+un.map(t=>t.k).join('\u001e'));tabs.append(ma)}
  m.append(tabs);
  const bs=bundle(list);if(!bs.length){m.append(mk('div','empty','Nothing here.'));return}
- if(!tinit){openRepos=new Set(bs.slice(0,3).map(b=>b.r.path));tinit=true}
- for(const b of bs){const card=mk('div','rc'),h=mk('div','rch'),body=mk('div');body.hidden=!openRepos.has(b.r.path);
+ if(!tinit){openRepos=new Set(bs.slice(0,3).map(b=>rk(b.r)));tinit=true}
+ for(const b of bs){const card=mk('div','rc'),h=mk('div','rch'),body=mk('div');body.hidden=!openRepos.has(rk(b.r));
   const nh=b.rules.filter(g=>RANK[g.sev]>=2).length,nm=b.rules.filter(g=>g.sev==='Med').length;
-  h.append(mk('b','',b.r.github),mk('small','',b.r.path.split('/').slice(-2).join('/')),mk('span','cnt',[nh?nh+' high':'',nm?nm+' medium':'',!nh&&!nm?b.rules.length+' minor':''].filter(Boolean).join(' · ')));
+  h.append(mk('b','',b.r.github),mk('small','',b.r.paths.length>1?b.r.paths.length+' copies on this Mac':b.r.paths[0].split('/').slice(-2).join('/')),mk('span','cnt',[nh?nh+' high':'',nm?nm+' medium':'',!nh&&!nm?b.rules.length+' minor':''].filter(Boolean).join(' · ')));
   const rv=mk('button','b sm','Reveal in Finder');rv.onclick=e=>{e.stopPropagation();ipc('reveal:'+b.r.path)};h.append(rv);
-  h.onclick=()=>{body.hidden=!body.hidden;body.hidden?openRepos.delete(b.r.path):openRepos.add(b.r.path)};
+  h.onclick=()=>{body.hidden=!body.hidden;body.hidden?openRepos.delete(rk(b.r)):openRepos.add(rk(b.r))};
   b.rules.forEach(g=>ruleBlock(body,g,true));card.append(h,body);m.append(card)}}
-function reposView(m){m.append(mk('h1','pg','Repositories'),mk('p','sub',S.snap.repos.length+' GitHub repos from other accounts'+(S.snap.hidden?'  ·  '+S.snap.hidden+' of yours hidden':'')+'.'));
+function reposView(m){const R=M();m.append(mk('h1','pg','Repositories'),mk('p','sub',R.length+' GitHub repos from other accounts'+(S.snap.hidden?'  ·  '+S.snap.hidden+' of yours hidden':'')+'.'));
  const q=mk('input','field');q.placeholder='Filter repos';q.value=rq;q.style.cssText='width:100%;margin-bottom:14px';
  const sp=mk('div','split'),l=mk('div','rl'),d=mk('div');
  const sum=r=>{if(r.error)return'not scanned';const th=new Set(r.groups.flatMap(g=>g.items.filter(i=>i.sev==='High'||i.sev==='Crit').map(i=>i.rule||i.why))).size,n=r.groups.reduce((n,g)=>n+g.items.length,0);return th?th+(th===1?' thing':' things')+' to review':n?'minor notes only':'nothing risky'};
  const col=r=>r.error?'N':r.top==='Crit'||r.top==='High'?'H':r.top==='Med'?'M':'G';
- function paint(){l.replaceChildren();d.replaceChildren();const rs=S.snap.repos.filter(r=>r.github.toLowerCase().includes(rq.toLowerCase()));
-  if(!rs.some(r=>r.path===selRepo))selRepo=rs.length?rs[0].path:null;
-  if(!rs.length){l.append(mk('div','empty',S.snap.repos.length?'No match.':'No GitHub repos found yet. Add folders in '+(S.ov.data_dir||'~/.secure-x')+'/roots.txt.'));return}
-  for(const r of rs){const row=mk('div','rr'+(r.path===selRepo?' sel':''));const x=mk('div');x.style.minWidth=0;x.append(mk('b','',r.github),mk('small','',sum(r)+' · '+r.path.split('/').slice(-2).join('/')));row.append(mk('span','sev '+col(r)),x);row.onclick=()=>{selRepo=r.path;paint()};l.append(row)}
-  const r=S.snap.repos.find(x=>x.path===selRepo);if(!r)return;
-  d.append(mk('div','gt',r.github),mk('div','gx',r.path));const b=mk('button','b sm','Reveal in Finder');b.onclick=()=>ipc('reveal:'+r.path);d.append(b);
+ function paint(){l.replaceChildren();d.replaceChildren();const rs=R.filter(r=>r.github.toLowerCase().includes(rq.toLowerCase()));
+  if(!rs.some(r=>rk(r)===selRepo))selRepo=rs.length?rk(rs[0]):null;
+  if(!rs.length){l.append(mk('div','empty',R.length?'No match.':'No GitHub repos found yet. Add folders in '+(S.ov.data_dir||'~/.secure-x')+'/roots.txt.'));return}
+  for(const r of rs){const row=mk('div','rr'+(rk(r)===selRepo?' sel':''));const x=mk('div');x.style.minWidth=0;x.append(mk('b','',r.github),mk('small','',sum(r)+(r.paths.length>1?' · '+r.paths.length+' copies':'')));row.append(mk('span','sev '+col(r)),x);row.onclick=()=>{selRepo=rk(r);paint()};l.append(row)}
+  const r=R.find(x=>rk(x)===selRepo);if(!r)return;
+  d.append(mk('div','gt',r.github));
+  for(const p of r.paths){const row=mk('div','acts');row.style.margin='4px 0';const c=mk('span','gx',p);c.style.cssText='margin:0;overflow-wrap:anywhere';const b=mk('button','b sm','Reveal in Finder');b.onclick=()=>ipc('reveal:'+p);row.append(c,b);d.append(row)}
   if(r.error)d.append(mk('div','gx',r.error));else if(!r.groups.length)d.append(mk('div','gx','Nothing risky found in the committed files.'));repoFindings(d,r,true)}
  q.oninput=()=>{rq=q.value;paint()};sp.append(l,d);m.append(q,sp);paint()}
 const LBL={allowed:['Clone allowed','g'],blocked:['Clone blocked','r'],forced:['Clone forced','a'],'scan-failed':['Scan failed','a'],'watch-file':['Config changed','a'],'watch-repo':['New repo','a'],'watch-update':['Repo updated','r'],'watch-install':['New install','a']};
@@ -250,7 +265,7 @@ function histView(m){m.append(mk('h1','pg','History'),mk('p','sub','Clone scans 
  if(!S.hist.length){m.append(mk('div','empty','Nothing yet. Run git clone and it will show up here.'));return}
  const t=mk('table','tbl'),th=mk('tr');['When','What','Result',''].forEach(x=>th.append(mk('th','',x)));t.append(th);
  for(const e of S.hist.slice().reverse()){const tr=mk('tr'),[l,c]=LBL[e.action]||[e.action,''];
-  const tg=mk('td');tg.append(mk('div','',e.url.replace(/^https?:\/\//,'')));if(e.top&&e.top[0]){const s=mk('div','',e.top[0]);s.style.cssText='color:var(--mut);font-size:12px';tg.append(s)}
+  const tg=mk('td');tg.append(mk('div','',e.url.replace(/^https?:\/\/(www\.)?(github\.com\/)?/,'').replace(/\.git$/,'')));if(e.top&&e.top[0]){const s=mk('div','',e.top[0]);s.style.cssText='color:var(--mut);font-size:12px';tg.append(s)}
   const ac=mk('td');ac.append(mk('span','tag '+c,l));tr.append(mk('td','',ago(e.ts)||''),tg,mk('td','',e.verdict),ac);t.append(tr)}m.append(t)}
 function setView(m){m.append(mk('h1','pg','Settings'),mk('p','sub','Everything is a plain file in your data folder.'));
  const sec=(rows)=>{const s=mk('div','set');for(const [k,v] of rows){const r=mk('div','r');r.append(mk('div','k',k));const x=mk('div','v');if(Array.isArray(v)){x.append(...(v.length?v:['(none)']).map(a=>{const c=mk('div');c.append(mk('code','',a));return c}))}else x.textContent=v;r.append(x);s.append(r)}return s};

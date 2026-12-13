@@ -8,8 +8,8 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::process::Command;
-use std::collections::HashSet;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -151,8 +151,7 @@ pub fn scan_url(url: &str) -> RepoInfo {
     build(url, url, String::new(), scan(url))
 }
 
-fn scan_or_reuse(prev: &[RepoInfo], path: &str, slug: &str) -> RepoInfo {
-    let head = head_of(path);
+fn scan_or_reuse(prev: &[RepoInfo], path: &str, slug: &str, head: String) -> RepoInfo {
     match prev.iter().find(|r| r.path == path && !head.is_empty() && r.head == head && r.error.is_none()) {
         Some(r) => RepoInfo { github: slug.into(), ..r.clone() },
         None => inspect(path, slug, head),
@@ -167,6 +166,13 @@ fn owners(data: &Path) -> Vec<String> {
         .map(|l| l.trim().to_lowercase())
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .collect()
+}
+
+/// Set by `cancel()`: a running `refresh_with` stops after the repos already in flight and keeps the old results.
+static CANCEL: AtomicBool = AtomicBool::new(false);
+
+pub fn cancel() {
+    CANCEL.store(true, Ordering::SeqCst);
 }
 
 /// Serializes refreshes (window click + background poll) so each change is alerted exactly once.
@@ -232,31 +238,60 @@ pub fn refresh_with(cfg: &Cfg, full: bool, on: &(dyn Fn(Progress) + Sync)) -> Sn
         .filter_map(|p| remote_url(&p).and_then(|u| github_slug(&u)).map(|s| (p, s)))
         .collect();
     let is_mine = |slug: &str| slug.split('/').next().is_some_and(|o| mine.contains(&o.to_lowercase()));
-    let hidden = all.iter().filter(|(_, s)| is_mine(s)).count();
+    // distinct repos, not clones: the same repo in three folders is one of yours
+    let hidden = all.iter().filter(|(_, s)| is_mine(s)).map(|(_, s)| s.to_lowercase()).collect::<HashSet<_>>().len();
     let targets: Vec<(String, String)> = all.into_iter().filter(|(_, s)| !is_mine(s)).collect();
-    let total = targets.len();
+    CANCEL.store(false, Ordering::SeqCst);
+
+    // The same repo cloned in several folders at the same commit is scanned once and the result shared.
+    let heads: Vec<String> = targets.iter().map(|(p, _)| head_of(p)).collect();
+    let mut first: HashMap<(String, String), usize> = HashMap::new();
+    let mut work: Vec<usize> = vec![];
+    for (i, (_, slug)) in targets.iter().enumerate() {
+        let key = (slug.clone(), heads[i].clone());
+        if heads[i].is_empty() || !first.contains_key(&key) {
+            first.entry(key).or_insert(i);
+            work.push(i);
+        }
+    }
+    let total = work.len();
     let done = AtomicUsize::new(0);
     let per = total.div_ceil(4).max(1);
     let reuse: &[RepoInfo] = if full || prev_snap.schema != SCHEMA { &[] } else { &prev };
-    let mut repos: Vec<RepoInfo> = std::thread::scope(|sc| {
-        let (done, on) = (&done, on);
-        let hs: Vec<_> = targets
+    let scanned: HashMap<usize, RepoInfo> = std::thread::scope(|sc| {
+        let (done, on, targets, heads) = (&done, on, &targets, &heads);
+        let hs: Vec<_> = work
             .chunks(per)
             .map(|c| {
                 sc.spawn(move || {
-                    c.iter()
-                        .map(|(p, s)| {
-                            on(Progress { phase: 1, done: done.load(Ordering::Relaxed), total, current: s.clone() });
-                            let r = scan_or_reuse(reuse, p, s);
-                            done.fetch_add(1, Ordering::Relaxed);
-                            r
-                        })
-                        .collect::<Vec<_>>()
+                    let mut out = vec![];
+                    for &i in c {
+                        if CANCEL.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        let (p, s) = &targets[i];
+                        on(Progress { phase: 1, done: done.load(Ordering::Relaxed), total, current: s.clone() });
+                        out.push((i, scan_or_reuse(reuse, p, s, heads[i].clone())));
+                        done.fetch_add(1, Ordering::Relaxed);
+                    }
+                    out
                 })
             })
             .collect();
         hs.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
     });
+    if CANCEL.load(Ordering::SeqCst) {
+        return prev_snap; // cancelled: keep what we had, record nothing half-done
+    }
+    let mut repos: Vec<RepoInfo> = vec![];
+    for (i, (p, s)) in targets.iter().enumerate() {
+        if let Some(r) = scanned.get(&i) {
+            repos.push(r.clone());
+        } else if let Some(src) = first.get(&(s.clone(), heads[i].clone())).and_then(|j| scanned.get(j)) {
+            let name = Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            repos.push(RepoInfo { path: p.clone(), name, ..src.clone() });
+        }
+    }
     for e in changes(&prev, &repos) {
         log_entry_in(&cfg.data, &e);
     }

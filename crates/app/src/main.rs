@@ -149,9 +149,12 @@ fn reveal(path: &str) {
 }
 
 /// The main window (system webview): dashboard, scan, threats, repositories, history, settings.
-fn open_window(target: &EventLoopWindowTarget<Ev>, proxy: &EventLoopProxy<Ev>, win: &mut Option<(Window, WebView)>) {
-    if let Some((w, _)) = win {
+fn open_window(target: &EventLoopWindowTarget<Ev>, proxy: &EventLoopProxy<Ev>, win: &mut Option<(Window, WebView)>, view: Option<&str>) {
+    if let Some((w, v)) = win {
         w.set_focus();
+        if let Some(name) = view {
+            let _ = v.evaluate_script(&format!("window.goTo({})", serde_json::json!(name)));
+        }
         return;
     }
     let window = match WindowBuilder::new()
@@ -165,8 +168,9 @@ fn open_window(target: &EventLoopWindowTarget<Ev>, proxy: &EventLoopProxy<Ev>, w
     };
     let p = proxy.clone();
     let init = format!(
-        "window.addEventListener('error',e=>window.ipc.postMessage('jserr:'+e.message+' @'+e.lineno+':'+e.colno));window.addEventListener('unhandledrejection',e=>window.ipc.postMessage('jserr:promise '+e.reason));window.__INIT__={}; window.__LOGO__='data:image/png;base64,{}';",
+        "window.addEventListener('error',e=>window.ipc.postMessage('jserr:'+e.message+' @'+e.lineno+':'+e.colno));window.addEventListener('unhandledrejection',e=>window.ipc.postMessage('jserr:promise '+e.reason));window.__INIT__={}; window.__VIEW__={}; window.__LOGO__='data:image/png;base64,{}';",
         state_json(),
+        serde_json::json!(view),
         b64(include_bytes!("../assets/logo.png"))
     );
     let builder = WebViewBuilder::new()
@@ -178,6 +182,7 @@ fn open_window(target: &EventLoopWindowTarget<Ev>, proxy: &EventLoopProxy<Ev>, w
                 "quick" => run_scan(false, p.clone()),
                 "full" => run_scan(true, p.clone()),
                 "revealdata" => open_file(&data_dir()),
+                "cancel" => securex_core::repos::cancel(),
                 _ => {
                     if let Some(err) = msg.strip_prefix("jserr:") {
                         // page script errors go to a log so a blank window can be diagnosed
@@ -244,37 +249,75 @@ fn call(win: &Option<(Window, WebView)>, f: &str, json: &str) {
     }
 }
 
+/// What an entry is about, in a short readable form: `owner/repo` for GitHub, `~/folder` for local paths.
 fn short(url: &str) -> String {
     let u = url.trim_end_matches('/').trim_end_matches(".git");
     let u = u.rsplit("://").next().unwrap_or(u);
-    if u.chars().count() > 48 { format!("…{}", u.chars().skip(u.chars().count() - 47).collect::<String>()) } else { u.into() }
+    let u = u.strip_prefix("github.com/").unwrap_or(u);
+    let home = std::env::var("HOME").unwrap_or_default();
+    let u = if !home.is_empty() && u.starts_with(&home) { format!("~{}", &u[home.len()..]) } else { u.to_string() };
+    if u.chars().count() > 48 { format!("…{}", u.chars().skip(u.chars().count() - 47).collect::<String>()) } else { u }
+}
+
+/// The scanner's reason without the file list, e.g. "download piped to shell (a.sh)" -> "download piped to shell".
+fn reason(e: &Entry) -> String {
+    let t = e.top.first().map(String::as_str).unwrap_or("");
+    t.split(" (").next().unwrap_or(t).to_string()
+}
+
+/// Plain-language (title, detail) for a history entry, used by notifications.
+fn describe(e: &Entry) -> (String, String) {
+    let what = short(&e.url);
+    let verdict = e.verdict.trim_start_matches("HIGH ").trim_start_matches("MED ").to_string();
+    match e.action.as_str() {
+        "allowed" => ("Clone scanned".into(), format!("{what}: {verdict}")),
+        "blocked" => ("Clone blocked".into(), format!("{what}: {}", reason(e))),
+        "forced" => ("Clone allowed anyway".into(), format!("{what}: {}", reason(e))),
+        "scan-failed" => ("Couldn't scan a clone".into(), what),
+        "watch-file" => ("Config file changed".into(), format!("{what}: {verdict}")),
+        "watch-repo" => ("New repo needs a look".into(), format!("{what}: {}", reason(e))),
+        "watch-update" => ("Repo updated".into(), format!("{what}: {verdict}")),
+        "watch-install" => ("New install flagged".into(), format!("{what}: {verdict}")),
+        other => (other.into(), what),
+    }
+}
+
+/// One short line for the menu: "✗ owner/repo · blocked".
+fn menu_line(e: &Entry) -> String {
+    let (mark, outcome) = match e.action.as_str() {
+        "allowed" => ("✓", "scanned"),
+        "blocked" => ("✗", "blocked"),
+        "forced" => ("!", "allowed anyway"),
+        "scan-failed" => ("!", "couldn't scan"),
+        "watch-file" => ("!", "config changed"),
+        "watch-repo" => ("!", "new repo flagged"),
+        "watch-update" => ("!", "repo updated"),
+        _ => ("!", "needs a look"),
+    };
+    format!("{mark} {} · {outcome}", short(&e.url))
 }
 
 fn build_menu(hist: &[Entry]) -> (Menu, MenuId, MenuId, MenuId) {
     let menu = Menu::new();
-    let blocked = hist.iter().filter(|e| e.action == "blocked").count();
-    let _ = menu.append(&MenuItem::new(format!("{} scanned · {} blocked", hist.len(), blocked), false, None));
-    let _ = menu.append(&PredefinedMenuItem::separator());
-    if hist.is_empty() {
-        let _ = menu.append(&MenuItem::new("no clones scanned yet", false, None));
-    }
-    for e in hist.iter().rev().take(8) {
-        let mark = match e.action.as_str() {
-            "allowed" => "✓",
-            "blocked" => "✗",
-            a if a.starts_with("watch-") => "👁",
-            _ => "!",
-        };
-        let _ = menu.append(&MenuItem::new(format!("{mark} {} — {}", short(&e.url), e.verdict), false, None));
-    }
-    let _ = menu.append(&PredefinedMenuItem::separator());
-    let inv = MenuItem::new("Open securex…", true, None);
-    let open = MenuItem::new("Open history file", true, None);
-    let quit = MenuItem::new("Quit", true, None);
-    let _ = menu.append(&inv);
+    let shim: Vec<&Entry> = hist.iter().filter(|e| !e.action.starts_with("watch-")).collect();
+    let blocked = shim.iter().filter(|e| e.action == "blocked").count();
+    let head = if shim.is_empty() { "No clones scanned yet".to_string() } else { format!("{} clones scanned, {blocked} blocked", shim.len()) };
+    let _ = menu.append(&MenuItem::new(head, false, None));
+    let open = MenuItem::new("Open securex…", true, None);
     let _ = menu.append(&open);
+    let _ = menu.append(&PredefinedMenuItem::separator());
+    if !hist.is_empty() {
+        let _ = menu.append(&MenuItem::new("Recent", false, None));
+        for e in hist.iter().rev().take(5) {
+            let _ = menu.append(&MenuItem::new(menu_line(e), false, None));
+        }
+        let _ = menu.append(&PredefinedMenuItem::separator());
+    }
+    let history = MenuItem::new("History…", true, None);
+    let quit = MenuItem::new("Quit", true, None);
+    let _ = menu.append(&history);
     let _ = menu.append(&quit);
-    (menu, inv.id().clone(), open.id().clone(), quit.id().clone())
+    (menu, open.id().clone(), history.id().clone(), quit.id().clone())
 }
 
 fn main() {
@@ -358,10 +401,10 @@ fn main() {
             install_app_menu(); // after launch finishes, or the system default menu replaces ours
         }
         if std::mem::take(&mut open_now) {
-            open_window(target, &proxy, &mut win);
+            open_window(target, &proxy, &mut win, None);
         }
         match event {
-            Event::UserEvent(Ev::Open) | Event::Reopen { .. } => open_window(target, &proxy, &mut win), // second launch / Dock click
+            Event::UserEvent(Ev::Open) | Event::Reopen { .. } => open_window(target, &proxy, &mut win, None), // second launch / Dock click
             Event::UserEvent(Ev::State(j)) => call(&win, "window.onState", &j),
             Event::UserEvent(Ev::Progress(j)) => call(&win, "window.onProgress", &j),
             Event::UserEvent(Ev::Url(j)) => call(&win, "window.showScan", &j),
@@ -373,11 +416,12 @@ fn main() {
         let fresh = tray.is_none() || all.len() != seen;
         if fresh {
             for e in all.iter().skip(seen).filter(|e| is_alert(e)) {
-                notify(&format!("securex: clone {}", e.action), &format!("{}\n{}", short(&e.url), e.top.first().cloned().unwrap_or_default()));
+                let (title, body) = describe(e);
+                notify(&format!("securex: {title}"), &body);
             }
             seen = all.len();
-            let (menu, inv, open, quit) = build_menu(&all[all.len().saturating_sub(100)..]);
-            ids = Some((inv, open, quit));
+            let (menu, open, hist, quit) = build_menu(&all[all.len().saturating_sub(100)..]);
+            ids = Some((open, hist, quit));
             let red = all.iter().rev().take(10).any(|e| e.action == "blocked" || e.action.starts_with("watch-"));
             let icon = status_icon(red);
             match &tray {
@@ -393,11 +437,11 @@ fn main() {
         }
 
         while let Ok(ev) = MenuEvent::receiver().try_recv() {
-            if let Some((inv, open, quit)) = &ids {
-                if &ev.id == inv {
-                    open_window(target, &proxy, &mut win);
-                } else if &ev.id == open {
-                    open_file(&data_dir().join("history.jsonl"));
+            if let Some((open, hist, quit)) = &ids {
+                if &ev.id == open {
+                    open_window(target, &proxy, &mut win, None);
+                } else if &ev.id == hist {
+                    open_window(target, &proxy, &mut win, Some("hist"));
                 } else if &ev.id == quit {
                     *flow = ControlFlow::Exit;
                 }
@@ -415,6 +459,28 @@ mod tests {
         let html = include_str!("../ui/app.html");
         assert!(html.contains("<script>\n(function(){try{"), "wrap the page script in an IIFE");
         assert!(html.trim_end().ends_with("})();\n</script>"));
+    }
+
+    fn entry(action: &str, url: &str, verdict: &str, top: &[&str]) -> securex_core::Entry {
+        securex_core::Entry { ts: 0, url: url.into(), verdict: verdict.into(), action: action.into(), top: top.iter().map(|s| s.to_string()).collect() }
+    }
+
+    #[test]
+    fn notifications_and_menu_say_what_happened_in_plain_words() {
+        let blocked = entry("blocked", "https://github.com/pallets/itsdangerous.git", "SUSPICIOUS", &["download piped to shell (.devcontainer/on-create.sh)"]);
+        assert_eq!(super::describe(&blocked), ("Clone blocked".to_string(), "pallets/itsdangerous: download piped to shell".to_string()));
+        assert_eq!(super::menu_line(&blocked), "✗ pallets/itsdangerous · blocked");
+
+        let ok = entry("allowed", "https://github.com/pallets/click", "review before opening", &[]);
+        assert_eq!(super::describe(&ok).0, "Clone scanned");
+        assert_eq!(super::menu_line(&ok), "✓ pallets/click · scanned");
+
+        let cfg = entry("watch-file", "/Users/x/.claude/settings.json", "HIGH agent hook / MCP server command added", &[]);
+        let (t, b) = super::describe(&cfg);
+        assert_eq!(t, "Config file changed");
+        assert!(b.ends_with(": agent hook / MCP server command added"), "severity prefix is not shown: {b}");
+
+        assert_eq!(super::describe(&entry("watch-update", "acme/lib", "updated: 1 new high-risk item(s)", &[])).0, "Repo updated");
     }
 
     #[test]
