@@ -26,7 +26,6 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundleShortVersionString</key><string>$VER</string>
 <key>CFBundleVersion</key><string>$VER</string>
 <key>LSMinimumSystemVersion</key><string>12.0</string>
-<key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSDocumentsFolderUsageDescription</key><string>$WHY</string>
 <key>NSDesktopFolderUsageDescription</key><string>$WHY</string>

@@ -39,7 +39,7 @@ Antivirus signatures don't see any of that: it is mostly text and config. secure
 | **Shows what each repo can do** | A native window lists the GitHub repos on your disk (yours are hidden), grouped into *Runs automatically*, *AI agent access*, *Network and credentials*, *Clone-time tricks*. |
 | **Alerts on updates** | If a `git pull` brings in a new auto-run hook, agent config or `curl \| sh` to a repo you already trust, you get a notification. |
 | **Watches persistence points** | Changes to `~/.claude` settings/skills, MCP configs, shell rc files, `~/.gitconfig`, ssh `authorized_keys` and LaunchAgents raise an alert. |
-| **Lives in the menu bar / tray** | A dot that is green normally and red after a recent alert. Starts at login. |
+| **Lives in the menu bar / tray and the Dock** | A status icon (green dot normally, red after a recent alert), plus a Dock icon: click either to open the window. Starts at login, quietly in the tray. |
 
 ## Install
 

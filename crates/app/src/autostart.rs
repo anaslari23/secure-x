@@ -20,7 +20,7 @@ fn plist_xml(exe: &Path) -> String {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>{LABEL}</string>
-<key>ProgramArguments</key><array><string>{exe}</string></array>
+<key>ProgramArguments</key><array><string>{exe}</string><string>--background</string></array>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>AssociatedBundleIdentifiers</key><array><string>{LABEL}</string></array>
@@ -146,7 +146,7 @@ pub fn install() -> Result<String, String> {
     {
         let dir = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/autostart");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let entry = format!("[Desktop Entry]\nType=Application\nName=securex\nExec=\"{}\"\nX-GNOME-Autostart-enabled=true\n", dest.display());
+        let entry = format!("[Desktop Entry]\nType=Application\nName=securex\nExec=\"{}\" --background\nX-GNOME-Autostart-enabled=true\n", dest.display());
         std::fs::write(dir.join("securex.desktop"), entry).map_err(|e| e.to_string())?;
         install_shim(&me)?;
     }
@@ -154,7 +154,7 @@ pub fn install() -> Result<String, String> {
     {
         let ok = Command::new("reg")
             .args(["add", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "securex", "/t", "REG_SZ", "/d"])
-            .arg(format!("\"{}\"", dest.display()))
+            .arg(format!("\"{}\" --background", dest.display()))
             .arg("/f")
             .status()
             .is_ok_and(|s| s.success());
@@ -207,6 +207,7 @@ mod tests {
     #[test]
     fn plist_has_label_runatload_and_escapes_path() {
         let x = plist_xml(Path::new("/tmp/a&b/<x>/securex-app"));
+        assert!(x.contains("<string>--background</string>"), "login item must start without opening the window");
         assert!(x.contains("<string>dev.secure-x.app</string>") && x.contains("<key>RunAtLoad</key><true/>"));
         assert!(x.contains("/tmp/a&amp;b/&lt;x&gt;/securex-app"), "{x}");
     }

@@ -6,6 +6,8 @@ mod autostart;
 use securex_core::repos::{cached, mark_reviewed, mark_reviewed_many, overview, refresh, refresh_with, reviewed, scan_url, Progress};
 use securex_core::watch::Cfg;
 use securex_core::{data_dir, read_history, Entry};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -63,6 +65,7 @@ fn open_file(path: &std::path::Path) {
 
 /// Events sent to the UI thread from worker threads; each carries JSON for the page.
 enum Ev {
+    Open,             // show the window (second launch, Dock click)
     State(String),    // everything the window shows
     Progress(String), // scan progress
     Url(String),      // result of a one-off URL scan
@@ -205,6 +208,7 @@ fn open_window(target: &EventLoopWindowTarget<Ev>, proxy: &EventLoopProxy<Ev>, w
     #[cfg(not(target_os = "linux"))]
     let view = builder.build(&window);
     if let Ok(view) = view {
+        window.set_focus();
         *win = Some((window, view));
     }
 }
@@ -269,21 +273,35 @@ fn main() {
                 }
             };
         }
-        Some("window") => {} // start normally and open the window immediately
+        Some("window" | "--background") => {} // start normally; `--background` (login item) keeps the window closed
         Some(_) => return eprintln!("usage: securex-app [window | state | repos | install | uninstall]"),
         None => {}
     }
-    // single instance: the OS frees this port when we exit or crash
-    let Ok(_guard) = std::net::TcpListener::bind("127.0.0.1:47651") else {
-        return eprintln!("securex: already running");
+    // Single instance. The OS frees the port when we exit or crash. A second launch (Finder, Launchpad)
+    // asks the running instance to show its window, then exits.
+    let listener = match TcpListener::bind("127.0.0.1:47651") {
+        Ok(l) => l,
+        Err(_) => {
+            if let Ok(mut c) = TcpStream::connect("127.0.0.1:47651") {
+                let _ = c.write_all(b"open\n");
+            }
+            return;
+        }
     };
     #[allow(unused_mut)]
     let mut event_loop = EventLoopBuilder::<Ev>::with_user_event().build();
     let proxy = event_loop.create_proxy();
-    #[cfg(target_os = "macos")]
     {
-        use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
-        event_loop.set_activation_policy(ActivationPolicy::Accessory); // menu bar only, no Dock icon
+        let p = proxy.clone();
+        std::thread::spawn(move || {
+            for mut c in listener.incoming().flatten() {
+                let mut buf = [0u8; 16];
+                let _ = c.set_read_timeout(Some(Duration::from_secs(1)));
+                if c.read(&mut buf).is_ok_and(|n| buf[..n].starts_with(b"open")) {
+                    let _ = p.send_event(Ev::Open);
+                }
+            }
+        });
     }
 
     // Watcher runs off the UI thread (a repo scan can take seconds); alerts reach us via history.jsonl.
@@ -303,7 +321,8 @@ fn main() {
     let mut ids: Option<(MenuId, MenuId, MenuId)> = None;
 
     let mut win: Option<(Window, WebView)> = None;
-    let mut open_now = std::env::args().nth(1).as_deref() == Some("window");
+    // opened by hand (Finder, Launchpad, `window`): show the window. Login item (`--background`): stay in the tray.
+    let mut open_now = std::env::args().nth(1).as_deref() != Some("--background");
 
     event_loop.run(move |event, target, flow| {
         *flow = ControlFlow::WaitUntil(Instant::now() + POLL);
@@ -311,6 +330,7 @@ fn main() {
             open_window(target, &proxy, &mut win);
         }
         match event {
+            Event::UserEvent(Ev::Open) | Event::Reopen { .. } => open_window(target, &proxy, &mut win), // second launch / Dock click
             Event::UserEvent(Ev::State(j)) => call(&win, "window.onState", &j),
             Event::UserEvent(Ev::Progress(j)) => call(&win, "window.onProgress", &j),
             Event::UserEvent(Ev::Url(j)) => call(&win, "window.showScan", &j),
