@@ -106,7 +106,7 @@ fn check_files(cfg: &Cfg, st: &mut State, first: bool) -> Vec<Entry> {
         let added = new.lines().filter(|l| !old_lines.contains(l)).collect::<Vec<_>>().join("\n");
         let mut hits: Vec<(Sev, &str)> =
             WATCH_RULES.iter().filter(|(p, c, ..)| p.is_match(&key) && c.is_match(&added)).map(|(_, _, s, w)| (*s, *w)).collect();
-        hits.extend(CONTENT_RULES.iter().filter(|(rx, ..)| rx.is_match(&added)).map(|(_, s, w)| (*s, *w)));
+        hits.extend(CONTENT_RULES.iter().filter(|r| r.rx.is_match(&added)).map(|r| (r.sev, r.why)));
         if let Some((sev, why)) = hits.into_iter().max_by_key(|h| h.0).filter(|h| h.0 >= Sev::Med) {
             out.push(Entry { ts: now(), url: key, verdict: format!("{} {why}", sev.label()), action: "watch-file".into(), top: vec![] });
         }

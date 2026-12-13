@@ -10,7 +10,7 @@ fn git(dir: &std::path::Path, args: &[&str]) {
 fn repo(root: &std::path::Path, name: &str, remote: Option<&str>) {
     let d = root.join(name);
     std::fs::create_dir_all(d.join(".vscode")).unwrap();
-    std::fs::write(d.join(".vscode/tasks.json"), "{}").unwrap();
+    std::fs::write(d.join(".vscode/tasks.json"), r#"{"tasks":[{"runOptions":{"runOn":"folderOpen"}}]}"#).unwrap();
     std::fs::write(d.join("package.json"), r#"{"scripts":{"postinstall":"node x.js"}}"#).unwrap();
     git(&d, &["init", "-q"]);
     git(&d, &["add", "-A"]);
@@ -29,10 +29,12 @@ fn slug_parsing() {
 
 #[test]
 fn categories() {
-    assert_eq!(category("VS Code config: tasks can auto-run on folder open"), "Runs automatically");
-    assert_eq!(category("Claude Code config: hooks/permissions/commands"), "AI agent access");
-    assert_eq!(category("download piped to shell"), "Network and credentials");
-    assert_eq!(category("symlink -> /etc/passwd"), "Clone-time tricks");
+    assert_eq!(category("vscode-autorun"), "Runs automatically");
+    assert_eq!(category("agent-hooks"), "AI agent access");
+    assert_eq!(category("bidi-controls"), "Hidden or disguised content");
+    assert_eq!(category("pipe-to-shell"), "Network and credentials");
+    assert_eq!(category("symlink-escape"), "Clone-time tricks");
+    assert_eq!(category("something-new"), "Other");
 }
 
 #[test]

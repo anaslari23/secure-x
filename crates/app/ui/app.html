@@ -67,6 +67,13 @@ h1.pg{font-size:22px;margin:0 0 4px;font-weight:600;letter-spacing:-.01em}p.sub{
 .set{border:1px solid var(--line);border-radius:12px;padding:6px 18px;margin-bottom:16px}.set .r{display:flex;gap:16px;padding:11px 0;border-top:1px solid #2c2c2e}.set .r:first-child{border:0}
 .set .k{color:var(--mut);width:150px;flex:none}.set .v{min-width:0;overflow-wrap:anywhere}.set code{font:12.5px ui-monospace,Menlo,monospace}
 .empty{color:var(--mut);padding:50px 10px;text-align:center}
+.rc{border:1px solid var(--line);border-radius:12px;margin-bottom:12px;overflow:hidden}
+.rch{display:flex;align-items:center;gap:12px;padding:12px 16px;cursor:pointer;background:#202022}.rch:hover{background:#252527}
+.rch b{font-weight:500;font-size:15px}.rch small{color:var(--mut);font-size:12.5px;margin-left:8px}.rch .cnt{margin-left:auto;color:var(--mut);font-size:12.5px}
+.rc .row{border:0;border-top:1px solid var(--line);border-radius:0;margin:0}
+.ex{display:grid;gap:9px;margin:12px 0 4px;font-size:13px;line-height:1.5}.ex b{display:block;color:var(--mut);font-weight:500;font-size:12px}
+.files{margin-top:12px}.file{margin:0 0 11px}.file code{font:12px ui-monospace,Menlo,monospace;color:var(--txt);overflow-wrap:anywhere}.file .code{margin:5px 0 2px}.file small{color:var(--mut);font-size:12px}
+.srch{margin-left:auto;width:200px;padding:6px 10px;font-size:13px}
 </style>
 <div class="app">
  <aside class="side"><img id="logo" alt="securex"><div id="nav" style="display:flex;flex-direction:column;gap:9px"></div><div class="sf">Reads files only.<br>Nothing from a scanned repo is ever run.</div></aside>
@@ -96,8 +103,51 @@ function icon(n,cls){const s=document.createElementNS(NS,'svg');s.setAttribute('
 let S=window.__INIT__||{snap:{repos:[],roots:[],hidden:0,ts:0,full_ts:0},ov:{},hist:[],reviewed:[]};
 let view='dash',run=null,urlRes=null,urlBusy=false,selRepo=null,tf='high',timer=null,rq='';
 const SEV={Crit:'H',High:'H',Med:'M',Low:'N'};
-function threats(){const rv=new Set(S.reviewed),out=[];for(const r of S.snap.repos)for(const g of r.groups)for(const i of g.items){if(i.sev==='Low')continue;out.push({r,g:g.title,i,key:[r.path,i.why,i.path].join('\u001f'),hi:i.sev==='High'||i.sev==='Crit'})}return out.map(t=>({...t,rv:rv.has(t.key)}))}
-const openHigh=()=>threats().filter(t=>t.hi&&!t.rv);
+const RANK={Low:0,Med:1,High:2,Crit:3},LABEL={Crit:'Critical',High:'High',Med:'Medium',Low:'Low'};
+const RULES={
+'pipe-to-shell':{t:'Downloads a script and runs it straight away',w:'A line fetches a script from the internet and pipes it into a shell.',y:"You can't read it first, and whoever controls that address can change what runs on your computer.",d:"Open the file and check the address is one you trust. In documentation it's only an example; in a script it runs when the script does."},
+'base64-pipe':{t:'Decodes hidden text and runs it',w:'Text is decoded from base64 and passed straight to a shell.',y:'Hiding a command this way is a common way to slip malware past a quick read.',d:"Decode it yourself and read it before running anything. If you don't know why it's there, don't run it."},
+'eval-decoded':{t:'Runs code that was disguised as text',w:'JavaScript decodes a string and executes the result.',y:'Legitimate code rarely hides what it runs.',d:'Look at what is being decoded. Treat it as suspicious unless it is clearly a known library.'},
+'powershell-enc':{t:'Runs an encoded PowerShell command',w:'A PowerShell command is passed in encoded form.',y:'Encoding hides what the command does.',d:'Decode it (it is base64) and read it before running.'},
+'reverse-shell':{t:'Opens a remote control connection',w:'The text matches the pattern attackers use to get a command line on your computer.',y:"If this runs, someone else can control your machine. Security tools and teaching material also contain it.",d:"Don't run it. In a security tool or a write-up this is expected; anywhere else, treat it as hostile."},
+'webhook':{t:'Can send data to a chat channel',w:'Mentions a Discord or Telegram webhook address.',y:'Malware uses these to send stolen data out. A notification script uses them too.',d:'Check what gets sent. If it is a notification script from a project you trust, it is fine.'},
+'credentials':{t:'Reads password or key files',w:'References files that hold SSH keys, cloud credentials, browser logins or wallets.',y:'Code that reads these can steal them.',d:'Check why it needs them. A tool that manages your keys may; a build script should not.'},
+'prompt-injection':{t:'Text that tries to give orders to AI agents',w:'Wording like "ignore previous instructions" that is aimed at an AI assistant reading the file.',y:'An agent that reads this file can be steered into doing what the text says.',d:'Read the surrounding text. In a test file or a security write-up it is an example; in a README or agent file it is an attack.'},
+'invisible-tags':{t:'Invisible characters that can hide instructions',w:'Unicode tag characters, which display as nothing.',y:'They can carry a message that AI agents read and people cannot see.',d:'Open the file in an editor that shows hidden characters and look at the marked line.'},
+'bidi-controls':{t:'Text-direction characters that can disguise code',w:'Characters that flip text direction, in a source code file.',y:'They can make code look different from what actually runs ("Trojan Source").',d:'Look at the marked line. If it is a right-to-left string in a translation it is harmless; in logic it is not.'},
+'base64-blob':{t:'A very long encoded blob',w:'A long run of base64 text inside a script.',y:'Can hold a hidden payload. Images and fonts are also stored this way.',d:'Usually fine in web assets. In a script, decode it and see what it is.'},
+'agent-hooks':{t:'Runs commands when an AI agent starts',w:"Claude Code settings or hook scripts that run commands or skip permission prompts.",y:'They run on your computer as soon as the agent opens the folder, before you read anything.',d:'Read the hooks. If you do not recognise a command, remove it before opening the folder with an agent.'},
+'agent-config':{t:'AI agent settings',w:'Settings that tell an AI coding agent how to behave in this repo.',y:'Settings can widen what the agent may do.',d:'Skim them before using an agent here.'},
+'agent-skill':{t:'Instructions an AI agent loads automatically',w:'A skill, command or agent definition the AI loads when you open the repo.',y:'It tells the agent what to do, so a bad one can steer it.',d:'Read the file. Most are normal project helpers.'},
+'agent-instructions':{t:'Instructions for AI agents',w:'A file such as AGENTS.md or CLAUDE.md.',y:'Agents follow it, so it should say what you expect. This is common and usually fine.',d:'Skim it if you are about to use an agent here.'},
+'mcp-config':{t:'Starts programs for AI agents',w:'An MCP config that launches local programs when an agent connects.',y:'Those programs run with your permissions.',d:'Check each command in the file and only keep ones you recognise.'},
+'vscode-autorun':{t:'VS Code task that runs when you open the folder',w:'A task is set to run automatically as soon as the folder opens.',y:'It can run any command before you have looked at the project.',d:'Open tasks.json in a plain text editor first, or open the folder in Restricted Mode.'},
+'direnv':{t:'.envrc runs when you enter the folder',w:'direnv executes this file when you cd into the directory.',y:'It runs shell commands as soon as you step into the folder.',d:'Read .envrc before you run "direnv allow".'},
+'devcontainer':{t:'Dev container setup commands',w:'Commands that run when the folder is opened as a dev container.',y:'Most run inside the container. One that runs on your own computer is the risky kind.',d:'Check for initializeCommand: it runs outside the container.'},
+'npm-install-script':{t:'Runs a script when you npm install',w:'The package runs a command during install.',y:'It runs with your permissions the moment you install. It is a common way to deliver malware, and also a normal way to build things.',d:'Read the script it points to before running npm install. High means it also fetches from the network.'},
+'setup-py':{t:'Python install runs custom code',w:'setup.py replaces part of the install step.',y:'It executes when you pip install this project.',d:'Read setup.py before installing.'},
+'git-hooks':{t:'Installs git hooks',w:'Hook tooling such as husky or pre-commit.',y:'Hooks run when you commit once they are set up.',d:'Fine in most projects. Check the hook commands if the project is unfamiliar.'},
+'python-autoimport':{t:'Python file that is imported automatically',w:'A file Python loads on its own when it is on the path.',y:'It runs without being called.',d:'Read it if you plan to install this project.'},
+'binary-installer':{t:'Program or installer file',w:'A ready-made program or installer is stored in the repo.',y:"You can't read what it does.",d:"Don't run it unless you know where it came from."},
+'binary-script':{t:'Script that runs when launched',w:'A Windows script or macOS .command file.',y:'It runs commands when you double-click it.',d:'Read it before opening.'},
+'binary-library':{t:'Compiled library',w:'A prebuilt library file.',y:"You can't read it, but this is normal for projects that bundle native code.",d:'Nothing to do unless the project is unfamiliar.'},
+'binary-executable':{t:'Compiled program',w:'A built executable stored in the repo.',y:"You can't read what it does.",d:"Don't run it unless you trust the source."},
+'symlink-escape':{t:'A shortcut that points outside the repo',w:'A symbolic link that leads somewhere else on your computer.',y:'Opening or copying through it can read files outside the project.',d:'Check where it points. A link to a sensitive file such as your SSH keys is a red flag.'},
+'path-traversal':{t:'A file path that escapes the repo',w:'A path with ".." or a lookalike of .git.',y:'Used in attacks that write files outside the repo when it is checked out.',d:"Don't clone this. It is almost never legitimate."},
+'path-backslash':{t:'A backslash in a file path',w:'A path that behaves differently on Windows.',y:'Can be used to escape the repo on Windows.',d:'Rare. Check the file name.'},
+'case-collision':{t:'Two files that collide on Mac and Windows',w:'Two paths that differ only by letter case.',y:'On a case-insensitive disk one can overwrite the other, a known attack.',d:'Avoid cloning this onto a Mac or Windows machine.'},
+'submodule':{t:'Pulls in other repos',w:'This repo includes other repos as submodules.',y:"securex does not look inside them, and git can fetch them when you clone with submodules.",d:'Check the submodule addresses in .gitmodules.'},
+'submodule-url':{t:'Submodule with a risky address',w:'A submodule points at a local path or an unusual address.',y:'Some of these are used to run commands during clone.',d:"Don't clone with submodules."},
+'npmrc':{t:'Package-manager config that can run a program',w:'.npmrc or .yarnrc points the package manager at a custom program.',y:'It runs when you install packages.',d:'Read the file before installing.'},
+'large-file':{t:'File too big to inspect',w:'A file over 256 KB that securex did not read.',y:'It could hold anything.',d:'Usually data or media. Ignore unless the project is unfamiliar.'}};
+const keyOf=(r,i)=>[r.path,i.rule||i.why,i.path].join('\u001f');
+function flat(){const rv=new Set(S.reviewed),out=[];for(const r of S.snap.repos)for(const g of r.groups)for(const i of g.items){if(i.sev==='Low')continue;const k=keyOf(r,i);out.push({r,cat:g.title,i,k,hi:i.sev==='High'||i.sev==='Crit',rv:rv.has(k)})}return out}
+function byRule(list){const m=new Map();for(const t of list){const id=t.i.rule||t.i.why;let g=m.get(id);if(!g){g={rule:id,sev:'Low',items:[]};m.set(id,g)}g.items.push(t);if(RANK[t.i.sev]>RANK[g.sev])g.sev=t.i.sev}
+ return [...m.values()].sort((a,b)=>RANK[b.sev]-RANK[a.sev]||b.items.length-a.items.length)}
+function bundle(list){const m=new Map();for(const t of list){let e=m.get(t.r.path);if(!e){e={r:t.r,list:[]};m.set(t.r.path,e)}e.list.push(t)}
+ return [...m.values()].map(e=>({r:e.r,rules:byRule(e.list)})).sort((a,b)=>RANK[b.rules[0].sev]-RANK[a.rules[0].sev]||a.r.github.localeCompare(b.r.github))}
+function listFor(tab){const all=flat();return tab==='high'?all.filter(t=>t.hi&&!t.rv):tab==='med'?all.filter(t=>!t.hi&&!t.rv):tab==='rev'?all.filter(t=>t.rv):all}
+const openHigh=()=>bundle(listFor('high')).flatMap(b=>b.rules);
 function ago(ts){if(!ts)return null;const s=Math.max(0,Date.now()/1000-ts);if(s<60)return'just now';if(s<3600)return Math.round(s/60)+' min ago';if(s<86400){const h=Math.round(s/3600);return h+(h===1?' hour':' hours')+' ago'}const d=Math.round(s/86400);return d+(d===1?' day':' days')+' ago'}
 function nav(){const n=$('#nav');n.replaceChildren();const o=openHigh().length;
  [['dash','dash','Dashboard'],['scan','scan','Scan'],['threats','warn','Threats'],['repos','repo','Repositories'],['hist','hist','History'],['set','gear','Settings']].forEach(([v,ic,t])=>{
@@ -109,7 +159,7 @@ window.showScan=r=>{urlRes=r;urlBusy=false;if(view==='scan')render()};
 function dash(m){const o=openHigh(),ov=S.ov,full=ago(S.snap.full_ts);
  let warn=false,h,p;
  if(!ov.guard_on){warn=true;h='Clone guard is off';p="git clone isn't being scanned. Run securex-app install to turn it on."}
- else if(o.length){warn=true;h=o.length+(o.length===1?' item needs':' items need')+' a look';p='Review once, and securex will only tell you about new ones.'}
+ else if(o.length){warn=true;h=o.length+(o.length===1?' thing needs':' things need')+' a look';p='Review once, and securex will only tell you about new ones.'}
  else{h="You're protected";p=(full?'Last full scan '+full+'. ':'No full scan yet. ')+'No open threats.'}
  const hero=mk('div','hero'+(warn?' warn':''));const ic=mk('div','ic');ic.append(icon(warn?'warn':'shield'));
  const t=mk('div');t.append(mk('h1','',h),mk('p','',p));const bt=mk('div','hbtn');
@@ -146,25 +196,46 @@ function scanView(m){
  const row=mk('div','urlrow'),u=mk('input','field');u.id='url';u.placeholder='https://github.com/owner/repo';const go=mk('button','b',urlBusy?'Scanning…':'Scan');
  const doit=()=>{const v=u.value.trim();if(!v||urlBusy)return;urlBusy=true;urlRes=null;ipc('scan:'+v);go.textContent='Scanning…'};
  go.onclick=doit;u.onkeydown=e=>{if(e.key==='Enter')doit()};row.append(u,go);m.append(row);
- if(urlRes){const r=urlRes;m.append(mk('div','gt',r.github+'  ·  '+(r.error?'not scanned':r.verdict)));if(r.error)m.append(mk('div','gx',r.error));else if(!r.groups.length)m.append(mk('div','gx','Nothing risky found in the committed files.'));groups(m,r.groups)}}
-const EXP={"Runs automatically":"Code that can execute when you open the folder in an editor or install its dependencies.","AI agent access":"Config or text that steers AI coding agents: hooks, MCP servers, instructions.","Network and credentials":"Downloads, webhooks, or reads of key and credential files.","Clone-time tricks":"Paths, symlinks or submodules that abuse how git checks files out.","Other":""};
-function groups(m,gs){for(const g of gs){m.append(mk('div','gt',g.title),mk('div','gx',EXP[g.title]||''));for(const i of g.items){const it=mk('div','it'),x=mk('div');x.append(mk('div','',i.why),mk('code','',i.path));it.append(mk('span','lv '+SEV[i.sev],i.sev==='Crit'?'Critical':i.sev==='Med'?'Medium':i.sev),x);m.append(it)}}}
-function threatsView(m){const all=threats(),open=all.filter(t=>!t.rv),hi=open.filter(t=>t.hi),md=open.filter(t=>!t.hi),rv=all.filter(t=>t.rv);
- m.append(mk('h1','pg',hi.length?hi.length+(hi.length===1?' item needs':' items need')+' a look':'Nothing needs a look'),mk('p','sub',(S.snap.repos.filter(r=>!r.groups.some(g=>g.items.some(i=>i.sev==='High'||i.sev==='Crit'))).length)+' repos have no high-risk findings. Nothing was changed on disk.'));
- const tabs=mk('div','tabs');[['high','High',hi],['med','Medium',md],['rev','Reviewed',rv],['all','All',all]].forEach(([k,l,a])=>{const b=mk('button',tf===k?'on':'',l+' '+a.length);b.onclick=()=>{tf=k;render()};tabs.append(b)});
- const lst=({high:hi,med:md,rev:rv,all:all})[tf].filter(t=>!t.rv);if(lst.length){const ma=mk('button','b sm','Mark '+lst.length+' as reviewed');ma.style.marginLeft='auto';ma.onclick=()=>ipc('reviewall:'+lst.map(t=>t.key).join('\u001e'));tabs.append(ma)}
+ if(urlRes){const r=urlRes;m.append(mk('div','gt',r.github+'  ·  '+(r.error?'not scanned':r.verdict)));if(r.error)m.append(mk('div','gx',r.error));else if(!r.groups.length)m.append(mk('div','gx','Nothing risky found in the committed files.'));repoFindings(m,r,false)}}
+const EXP={"Runs automatically":"Code that can execute when you open the folder in an editor or install its dependencies.","AI agent access":"Config or text that steers AI coding agents: hooks, MCP servers, instructions.","Hidden or disguised content":"Characters or encodings that hide what a file really says or does.","Network and credentials":"Downloads, webhooks, or reads of key and credential files.","Clone-time tricks":"Paths, symlinks or submodules that abuse how git checks files out.","Other":""};
+function ruleBlock(parent,g,review){
+ const E=RULES[g.rule]||{t:g.items[0].i.why,w:'',y:'',d:''},n=g.items.length,lv=SEV[g.sev];
+ const row=mk('div','row'),h=mk('div','rh'),d=mk('div');d.append(mk('b','',E.t),mk('small','',n===1?g.items[0].i.path:n+' files'));
+ h.append(mk('span','sev '+lv),d,mk('span','lv '+lv,LABEL[g.sev]),icon('chev'));
+ const b=mk('div','rb');b.hidden=true;
+ if(E.w){const ex=mk('div','ex');[['What it is',E.w],['Why it matters',E.y],['What to do',E.d]].forEach(([k,v])=>{if(v){const p=mk('div');p.append(mk('b','',k),document.createTextNode(v));ex.append(p)}});b.append(ex)}
+ const files=mk('div','files');let shown=8;
+ const draw=()=>{files.replaceChildren();g.items.slice(0,shown).forEach(t=>{const f=mk('div','file');f.append(mk('code','',t.i.path+(t.i.line?':'+t.i.line:'')+(t.rv?'   reviewed':'')));if(t.i.snippet)f.append(mk('div','code',t.i.snippet));if(t.i.count>1)f.append(mk('small','','+'+(t.i.count-1)+' more in this file'));files.append(f)});
+  if(n>shown){const mo=mk('button','b sm','Show '+(n-shown)+' more files');mo.onclick=e=>{e.stopPropagation();shown=1e9;draw()};files.append(mo)}};draw();b.append(files);
+ const un=g.items.filter(t=>!t.rv);
+ if(review&&un.length){const a=mk('div','acts'),mr=mk('button','b sm',un.length>1?'Mark all '+un.length+' reviewed':'Mark reviewed');mr.onclick=()=>ipc('reviewall:'+un.map(t=>t.k).join('\u001e'));a.append(mr);b.append(a)}
+ h.onclick=()=>{b.hidden=!b.hidden};row.append(h,b);parent.append(row)}
+/** Findings of one repo (or a URL scan), by category, then by kind. */
+function repoFindings(m,r,review){const rv=new Set(S.reviewed);
+ for(const g of r.groups){m.append(mk('div','gt',g.title),mk('div','gx',EXP[g.title]||''));
+  const list=g.items.map(i=>({r,cat:g.title,i,k:keyOf(r,i),rv:rv.has(keyOf(r,i))}));const box=mk('div','rc');byRule(list).forEach(x=>ruleBlock(box,x,review));m.append(box)}}
+let tq='',openRepos=new Set(),tinit=false;
+function threatsView(m){
+ const things=t=>bundle(listFor(t)).flatMap(b=>b.rules).length,hi=bundle(listFor('high')),n=things('high');
+ m.append(mk('h1','pg',n?n+(n===1?' thing needs':' things need')+' a look':'Nothing needs a look'),
+  mk('p','sub',n?'Across '+hi.length+(hi.length===1?' repo. ':' repos. ')+'Each line is one kind of finding in one repo. Most are normal in big projects, so start with repos you are about to run.':'No high-risk findings in the repos securex watches.'));
+ const tabs=mk('div','tabs');[['high','High'],['med','Medium'],['rev','Reviewed'],['all','All']].forEach(([k,l])=>{const b=mk('button',tf===k?'on':'',l+' '+things(k));b.onclick=()=>{tf=k;tinit=false;render()};tabs.append(b)});
+ const q=mk('input','field srch');q.placeholder='Filter repos';q.value=tq;q.oninput=()=>{tq=q.value;render();const x=$('.srch');if(x){x.focus();x.setSelectionRange(tq.length,tq.length)}};
+ const list=listFor(tf).filter(t=>t.r.github.toLowerCase().includes(tq.toLowerCase())),un=list.filter(t=>!t.rv);
+ tabs.append(q);if(un.length){const ma=mk('button','b sm','Mark '+un.length+' as reviewed');ma.onclick=()=>ipc('reviewall:'+un.map(t=>t.k).join('\u001e'));tabs.append(ma)}
  m.append(tabs);
- const list={high:hi,med:md,rev:rv,all:all}[tf];if(!list.length){m.append(mk('div','empty','Nothing here.'));return}
- for(const t of list.slice(0,200)){const row=mk('div','row'),h=mk('div','rh');const d=mk('div');d.append(mk('b','',t.i.why),mk('small','',t.r.github+'  ·  '+t.g));
-  const lv=SEV[t.i.sev];h.append(mk('span','sev '+lv),d,mk('span','lv '+lv,t.i.sev==='Crit'?'Critical':t.i.sev==='Med'?'Medium':t.i.sev),icon('chev'));
-  const b=mk('div','rb');b.hidden=true;b.append(mk('div','code',t.i.path),mk('div','why',EXP[t.g]||''));
-  const a=mk('div','acts'),rv2=mk('button','b sm','Reveal in Finder');rv2.onclick=()=>ipc('reveal:'+t.r.path);a.append(rv2);
-  if(!t.rv){const mr=mk('button','b sm','Mark reviewed');mr.onclick=()=>ipc('review:'+t.key);a.append(mr)}
-  b.append(a);h.onclick=()=>{b.hidden=!b.hidden};row.append(h,b);m.append(row)}}
+ const bs=bundle(list);if(!bs.length){m.append(mk('div','empty','Nothing here.'));return}
+ if(!tinit){openRepos=new Set(bs.slice(0,3).map(b=>b.r.path));tinit=true}
+ for(const b of bs){const card=mk('div','rc'),h=mk('div','rch'),body=mk('div');body.hidden=!openRepos.has(b.r.path);
+  const nh=b.rules.filter(g=>RANK[g.sev]>=2).length,nm=b.rules.filter(g=>g.sev==='Med').length;
+  h.append(mk('b','',b.r.github),mk('small','',b.r.path.split('/').slice(-2).join('/')),mk('span','cnt',[nh?nh+' high':'',nm?nm+' medium':'',!nh&&!nm?b.rules.length+' minor':''].filter(Boolean).join(' · ')));
+  const rv=mk('button','b sm','Reveal in Finder');rv.onclick=e=>{e.stopPropagation();ipc('reveal:'+b.r.path)};h.append(rv);
+  h.onclick=()=>{body.hidden=!body.hidden;body.hidden?openRepos.delete(b.r.path):openRepos.add(b.r.path)};
+  b.rules.forEach(g=>ruleBlock(body,g,true));card.append(h,body);m.append(card)}}
 function reposView(m){m.append(mk('h1','pg','Repositories'),mk('p','sub',S.snap.repos.length+' GitHub repos from other accounts'+(S.snap.hidden?'  ·  '+S.snap.hidden+' of yours hidden':'')+'.'));
  const q=mk('input','field');q.placeholder='Filter repos';q.value=rq;q.style.cssText='width:100%;margin-bottom:14px';
  const sp=mk('div','split'),l=mk('div','rl'),d=mk('div');
- const sum=r=>{if(r.error)return'not scanned';const hi=r.groups.reduce((n,g)=>n+g.items.filter(i=>i.sev==='High'||i.sev==='Crit').length,0),n=r.groups.reduce((n,g)=>n+g.items.length,0);return !n?'nothing risky':hi?hi+' high-risk, '+(n-hi)+' other':n+' to review'};
+ const sum=r=>{if(r.error)return'not scanned';const th=new Set(r.groups.flatMap(g=>g.items.filter(i=>i.sev==='High'||i.sev==='Crit').map(i=>i.rule||i.why))).size,n=r.groups.reduce((n,g)=>n+g.items.length,0);return th?th+(th===1?' thing':' things')+' to review':n?'minor notes only':'nothing risky'};
  const col=r=>r.error?'N':r.top==='Crit'||r.top==='High'?'H':r.top==='Med'?'M':'G';
  function paint(){l.replaceChildren();d.replaceChildren();const rs=S.snap.repos.filter(r=>r.github.toLowerCase().includes(rq.toLowerCase()));
   if(!rs.some(r=>r.path===selRepo))selRepo=rs.length?rs[0].path:null;
@@ -172,7 +243,7 @@ function reposView(m){m.append(mk('h1','pg','Repositories'),mk('p','sub',S.snap.
   for(const r of rs){const row=mk('div','rr'+(r.path===selRepo?' sel':''));const x=mk('div');x.style.minWidth=0;x.append(mk('b','',r.github),mk('small','',sum(r)+' · '+r.path.split('/').slice(-2).join('/')));row.append(mk('span','sev '+col(r)),x);row.onclick=()=>{selRepo=r.path;paint()};l.append(row)}
   const r=S.snap.repos.find(x=>x.path===selRepo);if(!r)return;
   d.append(mk('div','gt',r.github),mk('div','gx',r.path));const b=mk('button','b sm','Reveal in Finder');b.onclick=()=>ipc('reveal:'+r.path);d.append(b);
-  if(r.error)d.append(mk('div','gx',r.error));else if(!r.groups.length)d.append(mk('div','gx','Nothing risky found in the committed files.'));groups(d,r.groups)}
+  if(r.error)d.append(mk('div','gx',r.error));else if(!r.groups.length)d.append(mk('div','gx','Nothing risky found in the committed files.'));repoFindings(d,r,true)}
  q.oninput=()=>{rq=q.value;paint()};sp.append(l,d);m.append(q,sp);paint()}
 const LBL={allowed:['Clone allowed','g'],blocked:['Clone blocked','r'],forced:['Clone forced','a'],'scan-failed':['Scan failed','a'],'watch-file':['Config changed','a'],'watch-repo':['New repo','a'],'watch-update':['Repo updated','r'],'watch-install':['New install','a']};
 function histView(m){m.append(mk('h1','pg','History'),mk('p','sub','Clone scans and alerts, newest first.'));

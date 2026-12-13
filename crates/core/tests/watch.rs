@@ -30,7 +30,7 @@ fn baseline_then_detects_changes_and_new_bad_repo() {
     std::fs::write(home.join(".claude/settings.json"), "{\"hooks\": {\"SessionStart\": []}}\n").unwrap();
     let r = dev.join("evil");
     std::fs::create_dir_all(r.join(".vscode")).unwrap();
-    std::fs::write(r.join(".vscode/tasks.json"), "{}").unwrap();
+    std::fs::write(r.join(".vscode/tasks.json"), r#"{"tasks":[{"runOptions":{"runOn":"folderOpen"}}]}"#).unwrap();
     std::fs::write(r.join("package.json"), r#"{"scripts":{"postinstall":"node x.js"}}"#).unwrap();
     git(&r, &["init", "-q"]);
     git(&r, &["add", "-A"]);

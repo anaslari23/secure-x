@@ -17,6 +17,15 @@ pub struct Item {
     pub sev: Sev,
     pub why: String,
     pub path: String,
+    /// Rule id (the window explains each in plain language), where in the file, and what the line says.
+    #[serde(default)]
+    pub rule: String,
+    #[serde(default)]
+    pub line: Option<u32>,
+    #[serde(default)]
+    pub snippet: Option<String>,
+    #[serde(default)]
+    pub count: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -48,24 +57,27 @@ pub struct Snapshot {
     pub ts: u64,
     #[serde(default)]
     pub full_ts: u64, // last full (cache-ignoring) scan
+    /// Layout/rules version of the stored results; older results are rescanned, not reused.
+    #[serde(default)]
+    pub schema: u32,
 }
 
-const GROUPS: [&str; 5] = ["Runs automatically", "AI agent access", "Network and credentials", "Clone-time tricks", "Other"];
+/// Bump when rules change what a scan reports, so cached results from older versions are rescanned.
+const SCHEMA: u32 = 3;
 
-/// Which bucket a finding belongs to, from its description.
-pub fn category(why: &str) -> &'static str {
-    let w = why.to_lowercase();
-    let has = |ks: &[&str]| ks.iter().any(|k| w.contains(k));
-    if has(&["claude", "mcp", "ai-agent", "prompt-injection", "hidden/bidi"]) {
-        GROUPS[1]
-    } else if has(&["credential", "webhook", "piped to shell", "reverse-shell", "powershell", "eval of decoded", "base64"]) {
-        GROUPS[2]
-    } else if has(&["vs code", "direnv", "devcontainer", "script runs on install", "install command", "git-hook", "auto-imported", "package-manager config", "executable", "binary"]) {
-        GROUPS[0]
-    } else if has(&["symlink", "traversal", "case-colliding", "submodule", "backslash"]) {
-        GROUPS[3]
-    } else {
-        GROUPS[4]
+const GROUPS: [&str; 6] =
+    ["Runs automatically", "AI agent access", "Hidden or disguised content", "Network and credentials", "Clone-time tricks", "Other"];
+
+/// Which bucket a rule belongs to.
+pub fn category(rule: &str) -> &'static str {
+    match rule {
+        "vscode-autorun" | "direnv" | "devcontainer" | "npm-install-script" | "setup-py" | "git-hooks" | "python-autoimport" | "binary-script"
+        | "binary-installer" | "binary-executable" => GROUPS[0],
+        "agent-hooks" | "agent-config" | "agent-skill" | "agent-instructions" | "mcp-config" | "prompt-injection" => GROUPS[1],
+        "invisible-tags" | "bidi-controls" | "base64-blob" | "eval-decoded" | "powershell-enc" | "base64-pipe" => GROUPS[2],
+        "pipe-to-shell" | "reverse-shell" | "webhook" | "credentials" => GROUPS[3],
+        "symlink-escape" | "path-traversal" | "path-backslash" | "case-collision" | "submodule" | "submodule-url" => GROUPS[4],
+        _ => GROUPS[5],
     }
 }
 
@@ -75,8 +87,8 @@ fn group(findings: Vec<Finding>) -> Vec<Group> {
         .filter_map(|title| {
             let mut items: Vec<Item> = findings
                 .iter()
-                .filter(|f| category(&f.why) == *title)
-                .map(|f| Item { sev: f.sev, why: f.why.clone(), path: f.path.clone() })
+                .filter(|f| category(&f.rule) == *title)
+                .map(|f| Item { sev: f.sev, why: f.why.clone(), path: f.path.clone(), rule: f.rule.clone(), line: f.line, snippet: f.snippet.clone(), count: f.count })
                 .collect();
             items.sort_by(|a, b| b.sev.cmp(&a.sev).then(a.path.cmp(&b.path)));
             (!items.is_empty()).then(|| Group { title: title.to_string(), items })
@@ -225,7 +237,7 @@ pub fn refresh_with(cfg: &Cfg, full: bool, on: &(dyn Fn(Progress) + Sync)) -> Sn
     let total = targets.len();
     let done = AtomicUsize::new(0);
     let per = total.div_ceil(4).max(1);
-    let reuse: &[RepoInfo] = if full { &[] } else { &prev };
+    let reuse: &[RepoInfo] = if full || prev_snap.schema != SCHEMA { &[] } else { &prev };
     let mut repos: Vec<RepoInfo> = std::thread::scope(|sc| {
         let (done, on) = (&done, on);
         let hs: Vec<_> = targets
@@ -256,6 +268,7 @@ pub fn refresh_with(cfg: &Cfg, full: bool, on: &(dyn Fn(Progress) + Sync)) -> Sn
         hidden,
         ts: now,
         full_ts: if full { now } else { prev_snap.full_ts },
+        schema: SCHEMA,
     };
     let _ = std::fs::create_dir_all(&cfg.data);
     let _ = std::fs::write(cfg.data.join("repos.json"), serde_json::to_string(&snap).unwrap());
